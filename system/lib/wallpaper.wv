@@ -1,5 +1,16 @@
-// Wallpapers are generated for the exact screen size, so they are always sharp.
+// Wallpapers: simple waves are drawn here for the exact screen size, and the detailed scenes come from
+// tools/wallpapers.c, which also runs on the finished system to make new pictures. All of them are made by code.
 use core
+
+let dir = (sys.env("WAVY_SYS") ?? "/system") + "/wallpapers"
+let tool = (sys.env("WAVY_SYS") ?? "/system") + "/bin/wavy-wallpaper"
+// every scene is a theme: the picture with an accent colour and a mode that suit it
+let scenes = [
+  {id: "sea", name: ["ทะเลยามเย็น", "Sunset Sea"], accent: 2, dark: false}, {id: "mountains", name: ["ขุนเขายามเช้า", "Morning Peaks"], accent: 0, dark: false},
+  {id: "aurora", name: ["แสงเหนือริมทะเลสาบ", "Lake Aurora"], accent: 7, dark: true}, {id: "dunes", name: ["ทะเลทราย", "Desert"], accent: 4, dark: false},
+  {id: "planet", name: ["ดาวเคราะห์วงแหวน", "Ringed Planet"], accent: 1, dark: true}, {id: "silk", name: ["ผ้าไหม", "Silk"], accent: 1, dark: false},
+  {id: "marbles", name: ["ลูกแก้ว", "Marbles"], accent: 0, dark: false}, {id: "meadow", name: ["ทุ่งหญ้า", "Meadow"], accent: 6, dark: false},
+]
 
 let list = [
   {name: ["คลื่นรุ่งอรุณ", "Dawn Wave"], sky: [0xffc58a, 0xf36f9b], sun: 0xfff0cf, waves: [[0xc65bd0, 0x8a4be0], [0x7a4fe8, 0x4f3fd6], [0x4a57e6, 0x2c3fb8], [0x2b59c9, 0x14307f], [0x173a8f, 0x0a1c50]], night: [0x2a1846, 0x0b0b26]},
@@ -10,6 +21,9 @@ let list = [
   {name: ["กราไฟต์", "Graphite"], sky: [0xd9dde5, 0xa7adba], sun: 0xffffff, waves: [[0x9aa1b0, 0x7f8797], [0x757d8d, 0x5e6574], [0x565d6b, 0x434956], [0x3c424e, 0x2c313b], [0x272b34, 0x16191f]], night: [0x23262e, 0x0c0e12]},
 ]
 fn draw(g, w, h, index, dark) {
+  let scene = index >= list.len() ? scenes[(index - list.len()) % scenes.len()] : null
+  if scene { let pic = gfx.load("{dir}/{scene.id}{w <= 480 ? "-small" : ""}.jpg")
+    if pic { return cover(g, pic, w, h) } }
   let t = list[index % list.len()], n = t.waves.len()
   let top = dark ? t.night[0] : t.sky[0], low = dark ? t.night[1] : t.sky[1]
   g.grad(0, 0, w, h, 0, top, low)
