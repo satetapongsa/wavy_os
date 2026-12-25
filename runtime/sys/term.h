@@ -1,0 +1,16 @@
+#ifndef TERM_H
+#define TERM_H
+#include "../gfx/gfx.h"
+typedef struct { uint32_t ch; uint16_t mark[2]; uint32_t fg, bg; uint8_t attr; } Cell; // fg/bg: 0 default, 1..256 palette, 0xff...... RGB
+typedef struct Term {
+  int cols, rows, cx, cy, sx, sy, top, bot; Cell *grid, *alt; Cell **hist; int *histw, nhist, chist; int view;
+  uint32_t fg, bg; uint8_t attr; bool hide, onalt, wrapnext, appkeys, bracket, linegfx; int state, np, par[16]; char osc[256]; int nosc; char priv; char title[128]; uint32_t u; int ulen;
+  char reply[256]; int nreply; int sel[4]; bool selon; int pid, fd; bool dead; int code;
+} Term;
+Term *term_new(int cols, int rows);
+void term_free(void *t);
+void term_feed(Term *t, const char *s, int n);
+void term_resize(Term *t, int cols, int rows);
+void term_open(void);
+extern HandleKind K_TERM;
+#endif
