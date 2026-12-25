@@ -22,4 +22,9 @@ check 'let a = 1 let b = 2' 'expected a new line'
 check 'let x = {a: 1}
 x.b.c' 'cannot read'
 check 'if true { ' 'at end of file'
+# Every example in the language guide must run
+for g in ../docs/*.md; do
+  awk '/^```wavy/{n++; f="/tmp/guide" n ".wv"; printf "" > f; on=1; next} /^```/{on=0} on{print > f}' "$g"
+  for f in /tmp/guide[0-9]*.wv; do if "$WAVY" "$f" > /tmp/got 2>&1; then echo "ok   guide $(basename "$f")"; else echo "FAIL guide $(basename "$f")"; tail -3 /tmp/got; fail=1; fi; rm -f "$f"; done
+done
 exit $fail
