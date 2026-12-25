@@ -11,6 +11,6 @@ start() {
 	total=$(cat "/sys/class/block/$disk/size"); first=$(cat "/sys/class/block/$name/start"); size=$(cat "/sys/class/block/$name/size")
 	[ $((total - first - size)) -gt 65536 ] || return 0
 	ebegin "Growing the system partition"
-	echo ',+' | sfdisk --no-reread --force -q -N "$part" "/dev/$disk" && partx -u "/dev/$disk" && resize2fs "$dev" >/dev/null 2>&1
+	echo ',+' | sfdisk --no-reread --no-tell-kernel --force -q -N "$part" "/dev/$disk" && partx -u --nr "$part" "/dev/$disk" && resize2fs "$dev" >/dev/null 2>&1
 	eend 0
 }

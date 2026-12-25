@@ -1,5 +1,6 @@
+# mdev.seq makes device events run one after another, in order
 # The desktop starts as soon as the disks and devices are ready; network and other services follow
-::sysinit:/bin/sh -c '/sbin/openrc sysinit; /sbin/openrc boot' >/dev/null 2>&1
+::sysinit:/bin/sh -c '/sbin/openrc sysinit; : > /dev/mdev.seq; /sbin/openrc boot' >/dev/null 2>&1
 ::once:/sbin/openrc default >/dev/null 2>&1
 ::respawn:/system/bin/wavy-session
 # After the services: keep trying until the disk is closed cleanly, programs may need a moment to end
