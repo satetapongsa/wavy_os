@@ -1195,8 +1195,9 @@ fn on_key(e) {
     return dmg_all() }
   if k == "space" and e.alt { return spot ? close_popups() : open_spot() }
   if k == "tab" and (e.alt or e.cmd) { return switch_step(e.shift) }
-  if k == "f3" { return expose ? close_expose() : open_expose() }
-  if k == "f4" and !e.alt { return pad ? close_pad() : open_pad() }
+  let raw = wins.len() > 0 and front() and front().app.raw_keys and !pad and !expose   // F3 and F4 belong to terminal programs
+  if k == "f3" and !raw { return expose ? close_expose() : open_expose() }
+  if k == "f4" and !e.alt and !raw { return pad ? close_pad() : open_pad() }
   if k == "print" { return screenshot() }
   if menu { if k == "esc" { close_menu() }
     else if k == "down" or k == "up" { let n = menu.items.len(), i = menu.hot
