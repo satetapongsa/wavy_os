@@ -179,7 +179,7 @@ void fill_path(Surface *s, const char *d, double ox, double oy, double sc, doubl
 
 // ---------------------------------------------------------------- images
 static inline uint32_t bilin(const Surface *s, int fx, int fy) { // 16.16 position
-  int x = fx >> 16, y = fy >> 16, u = fx >> 8 & 255, v = fy >> 8 & 255, x2 = MINI(x + 1, s->w - 1), y2 = MINI(y + 1, s->h - 1); if (x < 0) x = 0; if (y < 0) y = 0; if (x2 < 0) x2 = 0; if (y2 < 0) y2 = 0;
+  int x = fx >> 16, y = fy >> 16, u = fx >> 8 & 255, v = fy >> 8 & 255, x2 = MINI(x + 1, s->w - 1), y2 = MINI(y + 1, s->h - 1); x = MAXI(0, MINI(x, s->w - 1)); y = MAXI(0, MINI(y, s->h - 1)); if (x2 < 0) x2 = 0; if (y2 < 0) y2 = 0;
   const uint32_t *a = s->px + (size_t)y * s->w, *b = s->px + (size_t)y2 * s->w; uint32_t p = a[x], q = a[x2], r = b[x], t = b[x2];
 #define MIX(p, q, k) (((((p) & 0xff00ff) * (256 - (k)) + ((q) & 0xff00ff) * (k)) >> 8 & 0xff00ff) | ((((p) >> 8 & 0xff00ff) * (256 - (k)) + ((q) >> 8 & 0xff00ff) * (k)) & 0xff00ff00))
   uint32_t m = MIX(p, q, u), n = MIX(r, t, u); return MIX(m, n, v);
@@ -235,7 +235,7 @@ static void genie(Surface *d, const Surface *s, float x, float y, float w, float
   for (int j = y0; j < y1; j++) {
     float v = (j - top) / (bot - top), g = ty > y ? (j - y) / (ty - y) : 1; g = fmaxf(0, fminf(1, g)); g = g * g * (3 - 2 * g) * t1;
     float l = x + (tx - tw / 2 - x) * g, r = x + w + (tx + tw / 2 - x - w) * g; if (r - l < 1) continue;
-    int i0 = MAXI(d->clip.x0, (int)l), i1 = MINI(d->clip.x1, (int)ceilf(r)), sy = MINI(s->h - 1, (int)(v * s->h)); const uint32_t *row = s->px + (size_t)sy * s->w; uint32_t *o = d->px + (size_t)j * d->w; float k = s->w / (r - l);
+    int i0 = MAXI(d->clip.x0, (int)l), i1 = MINI(d->clip.x1, (int)ceilf(r)), sy = MAXI(0, MINI(s->h - 1, (int)(v * s->h))); const uint32_t *row = s->px + (size_t)sy * s->w; uint32_t *o = d->px + (size_t)j * d->w; float k = s->w / (r - l);
     int a = t > .85f ? (int)((1 - t) / .15f * 255) : 255; if (a < 0) a = 0;
     for (int i = i0; i < i1; i++) { int sx = (int)((i + .5f - l) * k); if (sx < 0 || sx >= s->w) continue; o[i] = over(o[i], a == 255 ? row[sx] : mul255(row[sx], a)); }
   }
