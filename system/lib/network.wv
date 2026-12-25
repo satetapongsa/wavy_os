@@ -1,0 +1,158 @@
+// What the desktop knows about the network, and the network page of Settings.
+use core
+use icons
+use ui as uilib
+let tr = core.tr
+let wifi = {kind: "none", state: "", ssid: "", ip: "", list: [], saved: {}, bad: {}, want: null, since: 0, note: null}
+let WAIT = 25000
+
+// Names come in printf style, so that any bytes can be written down; turn them into text
+fn readable(s) { if !s.has("\\") { return s }
+  let b = [], i = 0, n = s.bytes()
+  while i < n { let c = s.byte(i)
+    i += 1
+    if c == 92 and i < n { let k = s.byte(i)
+      i += 1
+      if k == 120 and i + 2 <= n { let v = 0
+        for q in 0..2 { let h = s.byte(i + q)
+          v = v * 16 + (h >= 97 ? h - 87 : h >= 65 ? h - 55 : h - 48) }
+        c = v
+        i += 2 } else { c = k == 110 ? 10 : k == 114 ? 13 : k == 116 ? 9 : k == 101 ? 27 : k } }
+    b.push(c) }
+  let out = "", p = 0
+  n = b.len()
+  while p < n { let c = b[p], more = c >= 0xf0 ? 3 : c >= 0xe0 ? 2 : c >= 0xc0 ? 1 : 0, v = more == 3 ? c - 0xf0 : more == 2 ? c - 0xe0 : more == 1 ? c - 0xc0 : c, good = c < 0x80 or (more > 0 and c < 0xf5 and p + more < n)
+    for q in 0..more { if good and b[p + 1 + q] >= 0x80 and b[p + 1 + q] < 0xc0 { v = v * 64 + b[p + 1 + q] - 0x80 } else { good = false } }
+    out += good and v >= 32 and !(v >= 0xd800 and v < 0xe000) and v < 0x110000 ? chr(v) : "?"
+    p += good ? 1 + more : 1 }
+  return out }
+fn read_state(a) {
+  if a == "none" or a == "off" or a == "starting" or a == "no" { wifi.kind = a == "no" ? "starting" : a
+    wifi.state = ""
+    wifi.ssid = ""
+    wifi.ip = ""
+    if a == "none" or a == "off" { wifi.list = []
+      wifi.want = null }
+    return null }
+  let m = {}
+  for l in a.split("\n") { let i = l.find("=") ?? -1
+    if i > 0 { m[l.sub(0, i)] = l.sub(i + 1) } }
+  wifi.kind = "on"
+  wifi.state = m.wpa_state ?? ""
+  wifi.ssid = wifi.state == "COMPLETED" ? m.ssid ?? "" : ""
+  wifi.ip = m.ip_address ?? "" }
+fn read_list(a) { let best = {}
+  for l in a.split("\n").slice(1) { let p = l.split("\t")
+    if p.len() < 5 or p[4] == "" or p[4].starts("\\x00") { continue }
+    let s = num(p[2]) ?? -100, f = p[3], kind = f.has("EAP") ? "work" : f.has("PSK") or f.has("SAE") ? "lock" : f.has("WEP") ? "old" : "open"
+    if !best.has(p[4]) or best[p[4]].level < s { best[p[4]] = {raw: p[4], name: readable(p[4]), level: s, kind} } }
+  let out = best.values()
+  out.sort(fn(x, y) => x.level >= y.level)
+  wifi.list = out }
+fn read_saved(a) { wifi.saved = {}
+  wifi.bad = {}
+  for l in a.split("\n").slice(1) { let p = l.split("\t")
+    if p.len() >= 4 { wifi.saved[p[1]] = true
+      if p[3].has("TEMP-DISABLED") { wifi.bad[p[1]] = true } } } }
+fn ask(words, reply) => core.hooks.ask(["net"] + words, reply)
+fn settle() {   // how did the last attempt to connect go?
+  if !wifi.want { return null }
+  if wifi.ssid == wifi.want { wifi.want = null
+    wifi.note = null }
+  else if wifi.bad.has(wifi.want) { wifi.note = [tr("เชื่อมต่อไม่ได้ รหัสผ่านอาจไม่ถูกต้อง", "Could not connect; the password may be wrong"), wifi.want]
+    let name = wifi.want
+    wifi.want = null
+    ask(["forget", name], fn(a) { }) }
+  else if time.now() - wifi.since > WAIT { wifi.note = [tr("เชื่อมต่อไม่สำเร็จ ลองเข้าใกล้จุดสัญญาณ", "No answer; try moving closer"), wifi.want]
+    wifi.want = null } }
+fn refresh(done, full = true) {
+  if !ask(["state"], fn(a) { read_state(a)
+      settle()
+      done()
+      if full and wifi.kind == "on" { ask(["list"], fn(b) { if b != "no" { read_list(b) }
+          done() })
+        ask(["saved"], fn(b) { if b != "no" { read_saved(b) }
+          done() }) } }) { wifi.kind = "none" } }
+fn scan() { if wifi.kind == "on" { ask(["scan"], fn(a) { }) } }
+fn join(q, pw) { wifi.want = q.raw
+  wifi.note = null
+  wifi.bad = {}
+  wifi.since = time.now()
+  ask(["join", q.raw, pw], fn(a) { if a != "yes" { wifi.want = null
+      wifi.note = [tr("เชื่อมต่อไม่ได้", "Could not connect"), q.raw] } }) }
+fn lan() { for q in core.hooks.net.cards { if !q.wifi { return q } }
+  return null }
+// one line that says how the computer is connected
+fn summary() { let l = lan(), n = core.hooks.net
+  if l and l.ip != "" { return ["net", tr("สายแลน", "Wired"), l.ip] }
+  if wifi.ssid != "" { return ["wifi", readable(wifi.ssid), n.up ? n.ip : tr("กำลังขอที่อยู่", "Getting an address")] }
+  return ["net", tr("เครือข่าย", "Network"), tr("ไม่ได้เชื่อมต่อ", "Not connected")] }
+
+type Page {
+  fn init(win) { self.win = win
+    self.scroll = {y: 0}
+    self.scanned = 0
+    self.job = null
+    self.result = null }
+  fn tick(now) { refresh(fn() { self.win.dirty = true })
+    if now - self.scanned > 12000 { self.scanned = now
+      scan() }
+    if self.job and self.job.done() { let code = self.job.read().trim()
+      self.result = self.job.code() == 0 and code != "000" ? [tr("ออกอินเทอร์เน็ตได้", "The internet works"), true] : [tr("ออกอินเทอร์เน็ตไม่ได้", "No internet"), false]
+      self.job = null } }
+  fn choose(q) { let pw = null
+    if q.kind == "work" { return core.hooks.notify(tr("ยังไม่รองรับ", "Not supported yet"), tr("เครือข่ายองค์กรที่ต้องใช้ชื่อผู้ใช้", "Company networks that ask for a user name"), "settings") }
+    if q.kind == "old" { return core.hooks.notify(tr("ไม่ปลอดภัย", "Not safe"), tr("เครือข่ายนี้ใช้การป้องกันแบบเก่าที่เลิกใช้แล้ว", "This network uses protection that is no longer safe"), "settings") }
+    if wifi.saved.has(q.raw) or q.kind == "open" { join(q, "") } else { self.asking = q
+      self.pw = uilib.field_state()
+      self.win.ui.focus = self.pw } }
+  fn draw(u, x, y, r) { let c = core.c, g = u.g, w = u.w - x - 24, l = lan(), h = u.h
+    fn card(y, height, glyph, title, sub, on) { g.rect(x, y, w, height, 10, c.card)
+      g.circle(x + 32, y + 32, 17, on ? c.accent : c.press)
+      icons.glyph(g, glyph, x + 22, y + 22, 20, on ? 0xffffff : c.text2)
+      g.text(x + 60, y + 23, title, 13.5, c.text, 600)
+      g.text(x + 60, y + 43, gfx.fit(sub, w - 200, 12), 12, c.text2) }
+    // the wire
+    let vm = (fs.read("/sys/class/dmi/id/product_name") ?? "").has("VirtualBox"), on = l and l.ip != ""
+    card(y, 64, "net", tr("สายแลน", "Wired network"), !l ? tr("ไม่พบการ์ดเครือข่าย", "No network card") : on ? l.ip + (vm ? tr("  ·  ใช้อินเทอร์เน็ตของเครื่องหลัก", "  ·  through the host computer") : "") : l.link ? tr("กำลังขอที่อยู่", "Getting an address") : tr("ไม่ได้เสียบสาย", "The cable is unplugged"), on)
+    if l and u.button(r - 100, y + 17, 110, 30, tr("เชื่อมต่อใหม่", "Reconnect")) { ask(["lan"], fn(a) { }) }
+    y += 74
+    // does it reach the outside?
+    if u.button(x, y, 150, 30, self.job ? tr("กำลังทดสอบ…", "Testing…") : tr("ทดสอบอินเทอร์เน็ต", "Test the Internet")) and !self.job { self.result = null
+      self.job = sys.spawn(["curl", "-s", "-o", "/dev/null", "-m", "8", "-w", "%\{http_code}", "https://www.wikipedia.org/"], core.home) }
+    if self.result { g.text(x + 164, y + 15, self.result[0], 12.5, self.result[1] ? c.green : c.red, 500) }
+    let st = sys.stats()
+    g.text(u.w - 28, y + 15, tr("รับ ", "In ") + core.size_text(st.net_rx ?? 0) + tr("  ·  ส่ง ", "  ·  Out ") + core.size_text(st.net_tx ?? 0), 12, c.text3, 400, 2)
+    y += 44
+    // Wi-Fi
+    let k = wifi.kind
+    card(y, 64, "wifi", tr("ไวไฟ", "Wi-Fi"), k == "none" ? tr("ไม่พบอุปกรณ์ไวไฟ", "No Wi-Fi adapter") : k == "off" ? tr("ปิดอยู่", "Off") : wifi.want ? tr("กำลังเชื่อมต่อ {readable(wifi.want)}…", "Connecting to {readable(wifi.want)}…") : wifi.ssid != "" ? readable(wifi.ssid) + (wifi.ip != "" ? "  ·  " + wifi.ip : "") : tr("ยังไม่ได้เชื่อมต่อ", "Not connected"), wifi.ssid != "")
+    if k != "none" and u.switch(r - 30, y + 20, k != "off") { ask([k == "off" ? "on" : "off"], fn(a) { })
+      wifi.kind = k == "off" ? "starting" : "off" }
+    y += 74
+    if k == "none" { return u.paragraph(x + 4, y + 8, w - 8, vm ? tr("VirtualBox ส่งอินเทอร์เน็ตของเครื่องหลักเข้ามาทางสายแลนด้านบน ไม่ว่าเครื่องหลักจะต่อไวไฟหรือสาย จึงใช้เน็ตได้ทันที\n\nถ้าอยากเลือกไวไฟเองในนี้ ให้เสียบอุปกรณ์ไวไฟแบบยูเอสบี แล้วเลือกเมนู Devices > USB ของ VirtualBox เครือข่ายจะขึ้นมาให้เลือกตรงนี้", "VirtualBox brings the host computer's internet in through the wired card above, whether the host itself uses Wi-Fi or a cable, so it works straight away.\n\nTo pick Wi-Fi networks in here, plug in a USB Wi-Fi adapter and choose it in the Devices > USB menu of VirtualBox. Its networks will then be listed here.") : tr("เสียบอุปกรณ์ไวไฟแบบยูเอสบี แล้วเครือข่ายจะขึ้นมาให้เลือกตรงนี้", "Plug in a USB Wi-Fi adapter and its networks will be listed here."), 12.5, c.text2) }
+    if k == "off" { return null }
+    if self.asking { let q = self.asking
+      g.rect(x, y, w, 92, 10, c.card)
+      g.text(x + 16, y + 20, gfx.fit(tr("รหัสผ่านของ {q.name}", "Password for {q.name}"), w - 30, 13, 600), 13, c.text, 600)
+      let go = u.field(self.pw, x + 16, y + 42, w - 210, 32, tr("8 ถึง 63 ตัว", "8 to 63 characters"), {secret: true, glyph: "lock"}) == "enter", n = self.pw.text.len()
+      if u.button(x + w - 184, y + 42, 80, 32, tr("ยกเลิก", "Cancel")) { self.asking = null }
+      if (u.button(x + w - 96, y + 42, 80, 32, tr("เชื่อมต่อ", "Join"), n >= 8 ? "primary" : "plain") or go) and n >= 8 and n <= 63 { join(q, self.pw.text)
+        self.pw.text = ""
+        self.asking = null }
+      y += 102 }
+    else if wifi.note { g.text(x + 4, y + 8, gfx.fit(wifi.note[0] + "  ·  " + readable(wifi.note[1]), w, 12.5, 500), 12.5, c.red, 500)
+      y += 24 }
+    if wifi.list.len() == 0 { return g.text(x + 4, y + 10, tr("กำลังค้นหาเครือข่าย…", "Looking for networks…"), 12.5, c.text3) }
+    u.scroll(self.scroll, x, y, w + 14, h - y - 8, wifi.list.len() * 42 + 6)
+    for i, q in wifi.list { let ry = y + i * 42 - self.scroll.y, now = q.raw == wifi.ssid, kept = wifi.saved.has(q.raw)
+      if kept and u.icon_button(x + w - 36, ry + 5, 28, "trash") { ask(["forget", q.raw], fn(a) { }) }
+      if u.hit(x, ry, w - (kept ? 40 : 0), 38, q.raw) and !now { self.choose(q) }
+      g.rect(x, ry, w, 38, 8, now ? c.accent_soft : u.hov ? c.press : c.card)
+      if kept { icons.glyph(g, "trash", x + w - 30, ry + 11, 16, c.text2) }
+      icons.glyph(g, "wifi", x + 14, ry + 10, 18, q.level > -67 ? c.accent : c.text3)
+      g.text(x + 42, ry + 19, gfx.fit(q.name, w - 210, 13, now ? 600 : 400), 13, c.text, now ? 600 : 400)
+      if q.kind != "open" { icons.glyph(g, "lock", x + w - 62, ry + 11, 15, c.text3) }
+      g.text(x + w - 72, ry + 19, now ? tr("เชื่อมต่ออยู่", "Connected") : kept ? tr("บันทึกไว้", "Saved") : q.kind == "open" ? tr("เปิด", "Open") : "", 12, now ? c.accent : c.text3, 500, 2) }
+    u.end_scroll(self.scroll) }
+}

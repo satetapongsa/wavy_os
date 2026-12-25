@@ -3,6 +3,7 @@ use icons
 use wallpaper
 use ui as uilib
 use login
+use network
 let app = {id: "settings", name: "ตั้งค่า", name_en: "Settings", w: 760, h: 540, min_w: 640, min_h: 420, single: true}
 let tr = core.tr
 let pages = [["look", "palette", "รูปลักษณ์", "Appearance", 0x8e5cf7], ["wallpaper", "picture", "ธีมและภาพพื้นหลัง", "Themes & Wallpaper", 0x12a5a8], ["account", "user", "บัญชีและรหัสผ่าน", "Account & Password", 0x4a57e6], ["dock", "desktop", "Dock", "Dock", 0x3a3d45], ["display", "eye", "จอภาพ", "Display", 0x0a7aff], ["language", "language", "ภาษาและแป้นพิมพ์", "Language & Keyboard", 0xf7821b], ["time", "clock", "วันที่และเวลา", "Date & Time", 0xf4503f], ["network", "net", "เครือข่าย", "Network", 0x34b858], ["storage", "disk", "พื้นที่จัดเก็บ", "Storage", 0x6d7482], ["about", "info", "เกี่ยวกับ", "About", 0x6d7482]]
@@ -18,10 +19,13 @@ type Settings {
     self.job = null      // a picture being drawn
     self.scene = null
     self.name = uilib.field_state(core.settings.name)
+    self.net = network.Page(win)
     if page { self.open(page) } }
   fn open(p) { for q in pages { if q[0] == p { self.page = p
         self.scroll.y = 0 } } }
-  fn tick(now) { if self.job and self.job.done() { let ok = self.job.code() == 0
+  fn tick(now) { if self.page == "network" { self.net.tick(now)
+      self.interval = 1000 }
+    if self.job and self.job.done() { let ok = self.job.code() == 0
       self.job = null
       self.interval = 2000
       if ok { core.settings.picture = self.to
@@ -174,12 +178,7 @@ type Settings {
         if u.icon_button(r - 130, m - 14, 28, "minus") { self.set("timezone", max(-12, s.timezone - 0.5)) }
         g.text(r - 65, m, "UTC{s.timezone >= 0 ? "+" : ""}{s.timezone}", 13.5, c.text, 600, 1)
         if u.icon_button(r - 28, m - 14, 28, "plus") { self.set("timezone", min(14, s.timezone + 0.5)) } }
-      "network" => { let n = core.hooks.net
-        y = self.fact(u, y, tr("สถานะ", "Status"), n.up ? tr("เชื่อมต่อแล้ว", "Connected") : tr("ไม่ได้เชื่อมต่อ", "Not connected"))
-        y = self.fact(u, y, tr("ที่อยู่ไอพี", "IP address"), n.ip != "" ? n.ip : "—")
-        let st = sys.stats()
-        y = self.fact(u, y, tr("รับแล้ว", "Received"), core.size_text(st.net_rx ?? 0))
-        y = self.fact(u, y, tr("ส่งแล้ว", "Sent"), core.size_text(st.net_tx ?? 0)) }
+      "network" => self.net.draw(u, x, y, r)
       "storage" => { let q = fs.space(core.home) ?? {total: 1, free: 1}, used = q.total - q.free, live = (fs.read("/proc/cmdline") ?? "").has("wavy.live")
         g.rect(x, y, w - x - 24, 96, 10, c.card)
         g.text(x + 16, y + 24, tr("ไฟล์ของคุณ", "Your files"), 13.5, c.text, 600)
