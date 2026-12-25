@@ -91,6 +91,10 @@ docker build -f build/image.Dockerfile --output dist .
 - บัญชี root ถูกล็อก และไม่มีบริการที่เปิดรับการเชื่อมต่อจากภายนอก
 - แอปเว็บเปิดได้เฉพาะ `http` และ `https`
 
+## สัญญาอนุญาต
+
+โค้ดในคลังนี้ใช้สัญญาอนุญาต [MIT](LICENSE)
+
 ## ส่วนประกอบจากผู้อื่น
 
 Wavy OS ใช้เคอร์เนลลินุกซ์และแพ็กเกจจาก Alpine Linux รายการและสัญญาอนุญาตอยู่ใน [THIRD_PARTY.md](THIRD_PARTY.md)
