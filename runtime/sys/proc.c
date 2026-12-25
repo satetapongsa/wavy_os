@@ -15,10 +15,13 @@
 #define FN(name) static Value name(int argc, Value *args)
 
 typedef struct Proc { int pid, fd, in; char *buf; size_t n, cap, limit; bool eof, dead; int code; struct Proc *next; } Proc;
+static int orphans[256], norphans; // closed programs that still have to be collected
+static void leave(int pid) { if (norphans < 256) orphans[norphans++] = pid; }
+void sys_reap(void) { for (int i = 0; i < norphans; i++) if (waitpid(orphans[i], NULL, WNOHANG)) orphans[i--] = orphans[--norphans]; }
 static Proc *procs; static Term *terms[64]; static int nterms; static int sargc; static char **sargv;
-static void proc_free(void *x) { Proc *p = x, **q = &procs; while (*q && *q != p) q = &(*q)->next; if (*q) *q = p->next; if (p->fd >= 0) close(p->fd); if (p->in >= 0) close(p->in); if (!p->dead && p->pid > 0) { kill(-p->pid, SIGKILL); waitpid(p->pid, NULL, 0); } free(p->buf); free(p); }
+static void proc_free(void *x) { Proc *p = x, **q = &procs; while (*q && *q != p) q = &(*q)->next; if (*q) *q = p->next; if (p->fd >= 0) close(p->fd); if (p->in >= 0) close(p->in); if (!p->dead && p->pid > 0) { kill(-p->pid, SIGKILL); leave(p->pid); } free(p->buf); free(p); }
 static HandleKind K_PROC = {.name = "process", .free = proc_free};
-int sys_pollfds(struct pollfd *p, int max) { int n = 0; for (Proc *q = procs; q && n < max; q = q->next) if (q->fd >= 0) p[n++] = (struct pollfd){q->fd, POLLIN, 0}; for (int i = 0; i < nterms && n < max; i++) if (terms[i]->fd >= 0) p[n++] = (struct pollfd){terms[i]->fd, POLLIN, 0}; return n; }
+int sys_pollfds(struct pollfd *p, int max) { int n = 0; for (Proc *q = procs; q && n < max; q = q->next) if (q->fd >= 0) p[n++] = (struct pollfd){q->fd, POLLIN, 0}; for (int i = 0; i < nterms && n < max; i++) if (terms[i]->fd >= 0) p[n++] = (struct pollfd){terms[i]->fd, terms[i]->nout ? POLLIN | POLLOUT : POLLIN, 0}; return n; }
 // Programs are always started from an argument list, never through a shell.
 static char **argvof(Value v) { if (!IS_LIST(v) || !AS_LIST(v)->count) { wv_error("ต้องระบุคำสั่งเป็นรายการ (command must be a list of strings)"); return NULL; } ObjList *l = AS_LIST(v); char **a = calloc(l->count + 1, sizeof *a); if (!a) abort(); for (int i = 0; i < l->count; i++) { if (!IS_STR(l->v[i])) { free(a); wv_error("command must be a list of strings"); return NULL; } a[i] = AS_CSTR(l->v[i]); } return a; }
 static void childinit(const char *cwd) { for (int i = 1; i < 32; i++) signal(i, SIG_DFL); sigset_t s; sigemptyset(&s); sigprocmask(SIG_SETMASK, &s, NULL); if (cwd && chdir(cwd)) {} }
@@ -31,7 +34,9 @@ FN(p_spawn) { // spawn([program, args...], cwd?)
 #define PROC Proc *p = ((ObjHandle *)AS_OBJ(args[-1]))->ptr
 static void pump(Proc *p) {
   while (p->fd >= 0) { if (p->n + 65536 > p->cap) { p->cap = p->cap ? p->cap * 2 : 131072; p->buf = realloc(p->buf, p->cap); if (!p->buf) abort(); } ssize_t r = read(p->fd, p->buf + p->n, 65536); if (r > 0) { p->n += r; if (p->n > p->limit) { kill(-p->pid, SIGKILL); close(p->fd); p->fd = -1; } } else if (r < 0 && (errno == EAGAIN || errno == EINTR)) break; else { close(p->fd); p->fd = -1; } }
-  int st; if (!p->dead && waitpid(p->pid, &st, p->fd < 0 ? 0 : WNOHANG) == p->pid) { p->dead = true; p->code = WIFEXITED(st) ? WEXITSTATUS(st) : 128 + WTERMSIG(st); }
+  int st, r = 0; if (p->dead) return;
+  for (int i = 0; i < 25 && !(r = waitpid(p->pid, &st, WNOHANG)) && p->fd < 0; i++) usleep(200); // output has ended, so it is about to exit
+  if (r == p->pid) { p->dead = true; p->code = WIFEXITED(st) ? WEXITSTATUS(st) : 128 + WTERMSIG(st); }
 }
 FN(p_read) { PROC; pump(p); Value v = V_OBJ(wv_str(p->buf ? p->buf : "", (int)p->n)); p->n = 0; return v; } // output so far, then forget it
 FN(p_done) { PROC; pump(p); return V_BOOL(p->dead && p->fd < 0); }
@@ -43,21 +48,22 @@ FN(p_close) { PROC; if (p->in >= 0) close(p->in); p->in = -1; return V_NULL; }
 // ---- terminals
 FN(p_term) { // terminal(cols, rows, [program, args...], cwd?)
   INT(0, c); INT(1, r); if (c < 2 || r < 2 || c > 500 || r > 300) return wv_error("terminal size out of range"); const char *cwd = NULL; if (argc > 3 && !IS_NULL(args[3])) { STR(3, d); cwd = d->s; } if (nterms == 64) return wv_error("too many terminals"); char **a = argvof(args[2]); if (!a) return V_NULL;
-  int fd; struct winsize w = {r, c, 0, 0}; int pid = forkpty(&fd, NULL, NULL, &w); if (pid == 0) { childinit(cwd); setenv("TERM", "xterm-256color", 1); execvp(a[0], a); fprintf(stderr, "%s: %s\n", a[0], strerror(errno)); _exit(127); }
+  int fd; struct winsize w = {r, c, 0, 0}; int pid = forkpty(&fd, NULL, NULL, &w); if (pid == 0) { childinit(cwd); setenv("TERM", "xterm-256color", 1); setenv("COLORTERM", "truecolor", 1); execvp(a[0], a); fprintf(stderr, "%s: %s\n", a[0], strerror(errno)); _exit(127); }
   free(a); if (pid < 0) return wv_error("forkpty: %s", strerror(errno)); fcntl(fd, F_SETFL, O_NONBLOCK); fcntl(fd, F_SETFD, FD_CLOEXEC); Term *t = term_new(c, r); t->fd = fd; t->pid = pid; terms[nterms++] = t; return wv_handle(&K_TERM, t);
 }
 static void forget(Term *t) { for (int i = 0; i < nterms; i++) if (terms[i] == t) { terms[i] = terms[--nterms]; return; } }
-static void term_gone(void *p) { forget(p); term_free(p); }
+static void term_gone(void *p) { Term *t = p; forget(t); if (!t->dead) leave(t->pid); term_free(p); }
 #define TERM Term *t = ((ObjHandle *)AS_OBJ(args[-1]))->ptr
 FN(t_pump) { // feed program output to the screen; true when something changed
   TERM; char b[16384]; bool ch = false; int total = 0; if (t->dead) return V_FALSE;
   while (t->fd >= 0 && total < 1 << 20) { ssize_t r = read(t->fd, b, sizeof b); if (r > 0) { term_feed(t, b, (int)r); ch = true; total += r; } else if (r < 0 && (errno == EAGAIN || errno == EINTR)) break; else { close(t->fd); t->fd = -1; ch = true; } }
-  if (t->nreply && t->fd >= 0) { if (write(t->fd, t->reply, t->nreply)) {} t->nreply = 0; }
-  if (t->fd < 0) { int st = 0; waitpid(t->pid, &st, 0); t->dead = true; t->code = WIFEXITED(st) ? WEXITSTATUS(st) : 1; forget(t); }
+  if (t->nreply) { term_send(t, t->reply, t->nreply); t->nreply = 0; }
+  term_flush(t);
+  if (t->fd < 0) { int st = 0; if (waitpid(t->pid, &st, WNOHANG) != t->pid) leave(t->pid); t->dead = true; t->code = WIFEXITED(st) ? WEXITSTATUS(st) : 1; forget(t); }
   return V_BOOL(ch);
 }
-FN(t_send) { TERM; STR(0, s); if (t->fd < 0) return V_FALSE; t->view = 0; t->selon = false; int o = 0; while (o < s->len) { ssize_t r = write(t->fd, s->s + o, s->len - o); if (r > 0) o += r; else if (errno == EAGAIN) { struct pollfd p = {t->fd, POLLOUT, 0}; if (poll(&p, 1, 200) <= 0) return V_FALSE; } else return V_FALSE; } return V_TRUE; }
-FN(t_close) { TERM; if (t->fd >= 0) { close(t->fd); t->fd = -1; kill(-t->pid, SIGHUP); kill(t->pid, SIGKILL); waitpid(t->pid, NULL, 0); t->dead = true; forget(t); } return V_NULL; }
+FN(t_send) { TERM; STR(0, s); if (t->fd < 0) return V_FALSE; t->view = 0; t->selon = false; return V_BOOL(term_send(t, s->s, s->len)); }
+FN(t_close) { TERM; if (t->fd >= 0) { close(t->fd); t->fd = -1; kill(-t->pid, SIGHUP); kill(-t->pid, SIGCONT); leave(t->pid); t->dead = true; forget(t); } return V_NULL; }
 
 // ---- machine
 static double field(const char *text, const char *key) { const char *p = strstr(text, key); return p ? strtod(p + strlen(key), NULL) : 0; }

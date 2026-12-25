@@ -19,6 +19,7 @@
 
 #define FN(name) static Value name(int argc, Value *args)
 int sys_pollfds(struct pollfd *p, int max); // proc.c: running programs we listen to
+void sys_reap(void);
 static Surface *back; static Value backv = V_NULL;
 static int W, H; static bool headless, opened;
 static double mx, my; static volatile sig_atomic_t quit;
@@ -235,7 +236,7 @@ FN(s_poll) { // wait up to `ms` for input or program output; returns a list of e
   NUM(0, ms); queue = wv_list(); struct pollfd p[MAXDEV + 80]; int n = 0;
   if (headless) { p[n++] = (struct pollfd){0, POLLIN, 0}; hread(); if (hlen) { double left = (hwait - wv_now()) * 1000; if (left < 0) left = 0; if (left < ms) ms = left + .5; n = 0; } }
   else { if (wv_now() - lastscan > 2) { lastscan = wv_now(); scandev(); } for (int i = 0; i < ndev; i++) p[n++] = (struct pollfd){dev[i].fd, POLLIN, 0}; if (uev >= 0) p[n++] = (struct pollfd){uev, POLLIN, 0}; }
-  n += sys_pollfds(p + n, 64); if (AS_LIST(V_OBJ(queue))->count || moved) ms = 0;
+  sys_reap(); n += sys_pollfds(p + n, 64); if (AS_LIST(V_OBJ(queue))->count || moved) ms = 0;
   poll(p, n, ms < 0 ? 0 : ms > 2000 ? 2000 : (int)ceil(ms));
   if (headless) hread();
   else {
