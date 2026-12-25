@@ -1,0 +1,233 @@
+use core
+use icons
+use ui as uilib
+let app = {id: "files", name: "ไฟล์", name_en: "Files", w: 860, h: 520, min_w: 560, min_h: 320}
+let tr = core.tr, H = core.home, TRASH = core.home + "/.Trash"
+fn title_of(p) {
+  let names = {[H]: tr("บ้าน", "Home"), [H + "/Desktop"]: tr("เดสก์ท็อป", "Desktop"), [H + "/Documents"]: tr("เอกสาร", "Documents"), [H + "/Downloads"]: tr("ดาวน์โหลด", "Downloads"), [H + "/Pictures"]: tr("รูปภาพ", "Pictures"), [H + "/Apps"]: tr("แอปของฉัน", "My Apps"), [TRASH]: tr("ถังขยะ", "Trash"), "/": tr("ระบบ", "System")}
+  return names[p] ?? core.base_name(p)
+}
+type Files {
+  fn init(win, path) {
+    self.win = win
+    self.back = []
+    self.fwd = []
+    self.sel = {}
+    self.scroll = {y: 0}
+    self.find = uilib.field_state()
+    self.mode = "grid"
+    self.interval = 1500
+    self.go(path ?? H, false)
+  }
+  fn go(p, log = true) {
+    if log { self.back.push(self.path)
+      self.fwd = [] }
+    self.path = p
+    self.sel = {}
+    self.scroll.y = 0
+    self.find.text = ""
+    self.reload()
+    self.win.set_title(title_of(p))
+  }
+  fn open(p) { self.go(p) }
+  fn reload() {
+    let l = fs.list(self.path), q = self.find.text.lower()
+    self.denied = l == null
+    let items = []
+    for n in l ?? [] { if n.starts(".") { continue }
+      if q != "" and !n.lower().has(q) { continue }
+      let p = core.join(self.path, n), s = fs.stat(p) ?? {size: 0, dir: false, time: 0}
+      items.push({name: n, path: p, dir: s.dir, size: s.size, time: s.time, ext: core.ext(n), low: n.lower()}) }
+    items.sort(fn(a, b) => a.dir != b.dir ? a.dir : a.low <= b.low)
+    self.items = items
+    self.space = fs.space(self.path)
+    self.key_now = items.map(fn(i) => i.name + i.size).join("/")
+    self.win.redraw()
+  }
+  fn tick(now) { let l = fs.list(self.path)
+    if l and self.find.text == "" { let n = l.filter(fn(q) => !q.starts(".")).len()
+      if n != self.items.len() { self.reload() } }
+    return false }
+  fn chosen() => self.items.filter(fn(i) => self.sel.has(i.path)).map(fn(i) => i.path)
+  fn activate(it) { if it.dir { self.go(it.path) } else { core.hooks.open_path(it.path) } }
+  fn fail(what) { core.hooks.notify(what, fs.error(), "files") }
+  fn new_folder() { let n = core.free_name(self.path, tr("โฟลเดอร์ใหม่", "New Folder"))
+    if !fs.mkdir(core.join(self.path, n)) { return self.fail(tr("สร้างไม่ได้", "Could not create")) }
+    self.reload()
+    self.sel = {[core.join(self.path, n)]: true} }
+  fn new_file() { let n = core.free_name(self.path, tr("ไฟล์ใหม่.txt", "untitled.txt"))
+    if !fs.write(core.join(self.path, n), "") { return self.fail(tr("สร้างไม่ได้", "Could not create")) }
+    self.reload() }
+  fn rename(p) { let old = core.base_name(p)
+    self.win.ask(tr("เปลี่ยนชื่อ", "Rename"), "", [tr("ยกเลิก", "Cancel"), tr("ตกลง", "OK")], fn(i, t) {
+      if i == 1 and t.trim() != "" and t != old {
+        if t.has("/") { return core.hooks.notify(tr("ใช้ชื่อนี้ไม่ได้", "Invalid name"), tr("ชื่อห้ามมีเครื่องหมาย /", "Names cannot contain /"), "files") }
+        if !fs.rename(p, core.join(core.dir_name(p), t.trim())) { self.fail(tr("เปลี่ยนชื่อไม่ได้", "Could not rename")) }
+        else { self.sel = {[core.join(core.dir_name(p), t.trim())]: true} }
+        self.reload() } }, old) }
+  fn trash(l) { if l.len() == 0 { return null }
+    if self.path == TRASH { return self.put_back(l) }
+    let own = ["Desktop", "Documents", "Downloads", "Pictures", "Apps"].map(fn(n) => core.join(H, n)), n = l.len()
+    l = l.filter(fn(p) => !own.has(p))
+    if l.len() < n { core.hooks.notify(tr("ย้ายโฟลเดอร์หลักไม่ได้", "Cannot move a main folder"), tr("ระบบใช้โฟลเดอร์นี้อยู่", "The system uses this folder"), "files") }
+    if l.len() == 0 { return null }
+    core.hooks.move_to_trash(l)
+    self.sel = {}
+    self.reload() }
+  fn put_back(l) { let log = json.parse(fs.read(TRASH + "/.origins.json") ?? "") ?? {}
+    for p in l { let n = core.base_name(p), to = log[n] ?? core.join(H, n)
+      if type_of(to) != "string" or !fs.exists(core.dir_name(to)) { to = core.join(H, n) }
+      let d = core.dir_name(to)
+      if fs.rename(p, core.join(d, core.free_name(d, core.base_name(to)))) { log.remove(n) } else { self.fail(tr("กู้คืนไม่ได้", "Could not put back")) } }
+    fs.write(TRASH + "/.origins.json", json.str(log))
+    core.hooks.check_trash()
+    self.reload() }
+  fn copy(cut) { core.clipboard.files = self.chosen()
+    core.clipboard.cut = cut }
+  fn paste() {
+    for p in core.clipboard.files {
+      if !fs.exists(p) { continue }
+      if (self.path + "/").starts(p + "/") { core.hooks.notify(tr("วางไม่ได้", "Cannot paste"), tr("วางโฟลเดอร์ลงในตัวเองไม่ได้", "A folder cannot be pasted into itself"), "files")
+        continue }
+      let to = core.join(self.path, core.free_name(self.path, core.base_name(p)))
+      if core.clipboard.cut { if !fs.rename(p, to) { self.fail(tr("ย้ายไม่ได้", "Could not move")) } }
+      else { let job = sys.spawn(["cp", "-r", "--", p, to]), t0 = time.now()
+        while !job.done() and time.now() - t0 < 3000 { time.sleep(4) }
+        if job.done() and job.code() != 0 { core.hooks.notify(tr("คัดลอกไม่ได้", "Could not copy"), job.read().trim(), "files") }
+        else if !job.done() { self.job = job } } }
+    if core.clipboard.cut { core.clipboard.files = [] }
+    self.reload()
+  }
+  fn menu_for(it) {
+    if it == null { return [{label: tr("โฟลเดอร์ใหม่", "New Folder"), key: "Ctrl Shift N", action: fn() { self.new_folder() }}, {label: tr("ไฟล์ข้อความใหม่", "New Text File"), action: fn() { self.new_file() }}, {label: tr("วาง", "Paste"), key: "Ctrl V", off: core.clipboard.files.len() == 0, action: fn() { self.paste() }}, {sep: true}, {label: tr("เปิดในเทอร์มินัล", "Open in Terminal"), action: fn() { core.hooks.launch("terminal", self.path) }}] }
+    let bin = self.path == TRASH, l = self.chosen()
+    return [{label: tr("เปิด", "Open"), off: bin, action: fn() { self.activate(it) }}, {label: tr("เปิดด้วยสตูดิโอ", "Open in Studio"), off: it.dir or bin, action: fn() { core.hooks.launch("studio", it.path) }}, {sep: true},
+      {label: tr("เปลี่ยนชื่อ…", "Rename…"), off: bin, action: fn() { self.rename(it.path) }}, {label: tr("คัดลอก", "Copy"), key: "Ctrl C", action: fn() { self.copy(false) }}, {label: tr("ตัด", "Cut"), key: "Ctrl X", action: fn() { self.copy(true) }}, {sep: true},
+      {label: bin ? tr("ย้ายกลับที่เดิม", "Put Back") : tr("ย้ายไปถังขยะ", "Move to Trash"), key: bin ? null : "Del", action: fn() { self.trash(l) }}]
+  }
+  fn menus() => [{title: tr("ไฟล์", "File"), items: self.menu_for(null)}, {title: tr("มุมมอง", "View"), items: [{label: tr("ไอคอน", "Icons"), check: self.mode == "grid", action: fn() { self.mode = "grid" }}, {label: tr("รายการ", "List"), check: self.mode == "list", action: fn() { self.mode = "list" }}]}]
+  fn key(e) {
+    let mod = e.ctrl or e.cmd
+    if self.win.ui.focus == self.find { return false }
+    if mod { match e.key { "n" => { if e.shift { self.new_folder()
+            return true } }
+        "a" => { for i in self.items { self.sel[i.path] = true }
+          return true }
+        "c" => { self.copy(false)
+          return true }
+        "x" => { self.copy(true)
+          return true }
+        "v" => { self.paste()
+          return true } }
+      return false }
+    let l = self.chosen()
+    match e.key {
+      "delete" => { if self.path != TRASH { self.trash(l) }
+        return true }
+      "enter" => { if l.len() == 1 { for i in self.items { if i.path == l[0] { self.activate(i)
+              break } } }
+        return true }
+      "f2" => { if l.len() == 1 { self.rename(l[0]) }
+        return true }
+      "backspace" => { if self.path != "/" { self.go(core.dir_name(self.path)) }
+        return true }
+      "left", "right", "up", "down" => { let n = self.items.len(), at = -1
+        for i, q in self.items { if self.sel.has(q.path) { at = i } }
+        let d = self.mode == "list" ? (e.key == "up" ? -1 : e.key == "down" ? 1 : 0) : {left: -1, right: 1, up: -(self.cols ?? 1), down: self.cols ?? 1}[e.key]
+        if n > 0 { self.sel = {[self.items[clamp(at < 0 ? 0 : at + d, 0, n - 1)].path]: true} }
+        return true }
+    }
+    return false
+  }
+  fn pick(it, u) {   // selection rules shared by both layouts
+    if u.ev and u.ev.type == "down" and u.ev.button == 0 {
+      if u.ev.ctrl or u.ev.shift { if self.sel.has(it.path) { self.sel.remove(it.path) } else { self.sel[it.path] = true } } else { self.sel = {[it.path]: true} } }
+  }
+  fn draw(u) {
+    let g = u.g, c = core.c, w = u.w, h = u.h, sw = 178
+    g.fill(0, 0, sw, h, c.side)
+    g.fill(sw, 0, w - sw, h, c.bg)
+    g.fill(sw, 0, 1, h, c.line)
+    let y = 46
+    u.text(16, y, tr("รายการโปรด", "Favourites"), 11, c.text3, 600)
+    y += 12
+    for q in [[H, "home"], [H + "/Desktop", "desktop"], [H + "/Documents", "doc"], [H + "/Downloads", "download"], [H + "/Pictures", "picture"], [H + "/Apps", "apps"]] {
+      if u.row(8, y, sw - 16, 28, title_of(q[0]), q[1], self.path == q[0]) { self.go(q[0]) }
+      y += 29 }
+    y += 20
+    u.text(16, y, tr("ตำแหน่ง", "Locations"), 11, c.text3, 600)
+    y += 12
+    for q in [["/", "disk"], [TRASH, "trash"]] { if u.row(8, y, sw - 16, 28, title_of(q[0]), q[1], self.path == q[0]) { self.go(q[0]) }
+      y += 29 }
+    // toolbar
+    if u.icon_button(sw + 12, 9, 28, "back", self.back.len() > 0) { self.fwd.push(self.path)
+      self.go(self.back.pop(), false) }
+    if u.icon_button(sw + 40, 9, 28, "forward", self.fwd.len() > 0) { self.back.push(self.path)
+      self.go(self.fwd.pop(), false) }
+    if u.icon_button(sw + 68, 9, 28, "up", self.path != "/") { self.go(core.dir_name(self.path)) }
+    let rx = w - 190
+    if u.field(self.find, rx, 9, 178, 28, tr("ค้นหา", "Search"), {glyph: "search"}) == "change" { self.reload() }
+    if u.icon_button(rx - 36, 9, 28, "plus") { self.new_folder() }
+    if u.icon_button(rx - 66, 9, 28, "list", true, null, self.mode == "list") { self.mode = "list" }
+    if u.icon_button(rx - 96, 9, 28, "grid", true, null, self.mode == "grid") { self.mode = "grid" }
+    g.text(sw + 106, 23, gfx.fit(title_of(self.path), rx - 106 - sw - 110, 15, 600), 15, c.text, 600)
+    g.fill(sw + 1, 45, w - sw, 1, c.line)
+    let top = 46, vh = h - top - 26, n = self.items.len(), hit_any = false
+    if self.path == TRASH and n > 0 { if u.button(w - 134, top + 8, 122, 28, tr("ล้างถังขยะ", "Empty Trash")) { core.hooks.empty_trash() }
+      top += 44
+      vh -= 44 }
+    if self.mode == "grid" {
+      let cw = 108, ch = 112, cols = max(1, floor((w - sw - 20) / cw)), gap = floor((w - sw - 20) / cols)
+      self.cols = cols
+      u.scroll(self.scroll, sw + 1, top, w - sw - 1, vh, ceil(n / cols) * ch + 20)
+      for i, it in self.items { let x = sw + 10 + (i % cols) * gap, yy = top + 10 + floor(i / cols) * ch - self.scroll.y
+        if yy > top + vh or yy + ch < top { continue }
+        let on = self.sel.has(it.path), bx = x + (gap - 96) / 2
+        if u.right_clicked(bx, yy, 96, ch - 6) { if !on { self.sel = {[it.path]: true} }
+          self.win.menu(u.mx, u.my, self.menu_for(it)) }
+        if u.inside(bx, yy, 96, ch - 6) { hit_any = true
+          self.pick(it, u) }
+        if u.hit(bx, yy, 96, ch - 6) and u.clicks == 2 { self.activate(it)
+          break }
+        on = self.sel.has(it.path)
+        if on { g.rect(bx + 14, yy + 2, 68, 66, 9, c.press) }
+        if it.dir { icons.folder(g, bx + 18, yy + 5, 60) } else { icons.file(g, bx + 18, yy + 5, 60, it.ext) }
+        let t = gfx.fit(it.name, 92, 12.5), tw = gfx.measure(t, 12.5)
+        if on { g.rect(bx + 48 - tw / 2 - 6, yy + 73, tw + 12, 20, 5, c.accent) }
+        g.text(bx + 48, yy + 83, t, 12.5, on ? 0xffffff : c.text, 400, 1) }
+      u.end_scroll(self.scroll)
+    } else {
+      let dx = w - 250, sx = w - 86
+      u.text(sw + 48, top + 13, tr("ชื่อ", "Name"), 11.5, c.text2, 500)
+      u.text(dx, top + 13, tr("แก้ไขล่าสุด", "Modified"), 11.5, c.text2, 500)
+      u.text(w - 18, top + 13, tr("ขนาด", "Size"), 11.5, c.text2, 500, 2)
+      g.fill(sw + 1, top + 26, w - sw, 1, c.line)
+      u.scroll(self.scroll, sw + 1, top + 27, w - sw - 1, vh - 27, n * 30 + 8)
+      for i, it in self.items { let yy = top + 31 + i * 30 - self.scroll.y
+        if yy > top + vh or yy + 30 < top { continue }
+        if u.right_clicked(sw + 6, yy, w - sw - 12, 30) { if !self.sel.has(it.path) { self.sel = {[it.path]: true} }
+          self.win.menu(u.mx, u.my, self.menu_for(it)) }
+        if u.inside(sw + 6, yy, w - sw - 20, 30) { hit_any = true
+          self.pick(it, u) }
+        if u.hit(sw + 6, yy, w - sw - 20, 30) and u.clicks == 2 { self.activate(it)
+          break }
+        let on = self.sel.has(it.path), fg = on ? 0xffffff : c.text, f2 = on ? 0xd8ffffff : c.text2, d = core.local_date(it.time)
+        if on { g.rect(sw + 8, yy, w - sw - 18, 29, 6, c.accent) }
+        if it.dir { icons.folder(g, sw + 16, yy + 3, 23) } else { icons.file(g, sw + 16, yy + 3, 23, it.ext) }
+        g.text(sw + 48, yy + 15, gfx.fit(it.name, dx - sw - 60, 13), 13, fg)
+        g.text(dx, yy + 15, "{d.day} {core.month_name(d.month).sub(0, core.settings.lang == "th" ? 8 : 3)} {core.clock_text(d)}", 12.5, f2)
+        g.text(w - 20, yy + 15, it.dir ? "—" : core.size_text(it.size), 12.5, f2, 400, 2) }
+      u.end_scroll(self.scroll)
+    }
+    if n == 0 { let msg = self.denied ? tr("ไม่มีสิทธิ์เปิดโฟลเดอร์นี้", "You do not have access to this folder") : self.find.text != "" ? tr("ไม่พบไฟล์", "Nothing found") : self.path == TRASH ? tr("ถังขยะว่าง", "The Trash is empty") : tr("โฟลเดอร์ว่าง", "This folder is empty")
+      u.text(sw + (w - sw) / 2, h / 2, msg, 14, c.text3, 400, 1) }
+    if !hit_any and u.ev and u.ev.type == "down" and !u.ev.used and u.inside(sw, top, w - sw - 12, vh) { self.sel = {}
+      if u.ev.button == 1 { self.win.menu(u.mx, u.my, self.menu_for(null)) }
+      u.ev.used = true }
+    g.fill(sw + 1, h - 26, w - sw, 26, c.bar)
+    g.fill(sw + 1, h - 26, w - sw, 1, c.line)
+    let k = self.sel.len(), free = self.space ? tr(" · ว่าง {core.size_text(self.space.free)}", " · {core.size_text(self.space.free)} free") : ""
+    g.text(sw + (w - sw) / 2, h - 13, (k > 0 ? tr("เลือก {k} จาก {n}", "{k} of {n} selected") : tr("{n} รายการ", "{n} items")) + free, 11.5, c.text2, 400, 1)
+  }
+}
+fn start(win, arg) => Files(win, type_of(arg) == "string" ? arg : null)
