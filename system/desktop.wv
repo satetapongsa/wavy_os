@@ -843,19 +843,26 @@ fn draw_volume(g) { let s = core.settings, c = core.c, x = floor(SW / 2) - 110, 
   if v > 0 { g.rect(x + 48, y + 21, max(6, 154 * v / 100), 6, 3, c.accent) } }
 
 // ================================================================ text copied on the host computer
-let host_clip = {tool: sys_dir + "/bin/wavy-hostclip", job: null, buf: "", known: ""}
+let host_clip = {tool: sys_dir + "/bin/wavy-hostclip", job: null, buf: "", known: "", later: null}
 if fs.exists(host_clip.tool) and fs.exists("/dev/vboxuser") { host_clip.job = sys.spawn([host_clip.tool], core.home) }
 fn share_clipboard() { let h = host_clip
   h.buf += h.job.read()   // also while locked: output that waits would wake the loop without end
-  if lock { return null }
-  while h.buf != "" { let k = h.buf.bfind("\n"), n = k < 0 ? null : num(h.buf.bsub(0, k).sub(5))
+  while h.buf != "" { let k = h.buf.bfind("\n")
     if k < 0 { break }
+    let line = h.buf.bsub(0, k).split(" ")
+    if line[0] == "size" { h.buf = h.buf.bsub(k + 1, h.buf.bytes())
+      if line.len() == 3 and screen.follow(num(line[1]) ?? 0, num(line[2]) ?? 0) { on_resize() }
+      continue }
+    let n = line.len() == 2 ? num(line[1]) : null
     if n == null { h.buf = ""
       break }
     if h.buf.bytes() < k + n + 2 { break }
-    h.known = h.buf.bsub(k + 1, k + 1 + n)
-    core.clipboard.text = h.known
+    h.later = h.buf.bsub(k + 1, k + 1 + n)
     h.buf = h.buf.bsub(k + n + 2, h.buf.bytes()) }
+  if lock { return null }
+  if h.later != null { h.known = h.later
+    core.clipboard.text = h.known
+    h.later = null }
   if core.clipboard.text != h.known { h.known = core.clipboard.text
     if h.known.bytes() < 60000 { h.job.write("p {h.known.bytes()}\n" + h.known) } }
   if h.job.done() { h.job = null } }

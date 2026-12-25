@@ -70,8 +70,9 @@ static void setupcursor(void) {
   void *p = mmap(NULL, d.size, PROT_READ | PROT_WRITE, MAP_SHARED, drm, mp.offset); if (p == MAP_FAILED) return;
   curpx = p; cpitch = d.pitch; curh = d.handle; hwcursor = true;
 }
+static bool told; // the screen driver cannot learn the size of the VirtualBox window itself; the desktop is told by wavy-hostclip
 static bool opendrm(void) {
-  for (int i = 0; i < 4; i++) { char p[32]; snprintf(p, sizeof p, "/dev/dri/card%d", i); drm = open(p, O_RDWR | O_CLOEXEC); if (drm < 0) continue; if (probe()) return true; close(drm); drm = -1; }
+  for (int i = 0; i < 4; i++) { char p[32]; snprintf(p, sizeof p, "/dev/dri/card%d", i); drm = open(p, O_RDWR | O_CLOEXEC); if (drm < 0) continue; if (probe()) { char n[16] = {0}; struct drm_version v = {.name = n, .name_len = sizeof n - 1}; told = !xio(DRM_IOCTL_VERSION, &v) && !strcmp(n, "vboxvideo"); return true; } close(drm); drm = -1; }
   return false;
 }
 
@@ -218,6 +219,12 @@ FN(s_size) { ObjMap *m = wv_map(); wv_set(m, "w", V_NUM(W)); wv_set(m, "h", V_NU
 FN(s_modes) { ObjList *l = wv_list(); for (int i = 0; i < nmodes; i++) { bool dup = false; for (int j = 0; j < i; j++) if (modes[j].hdisplay == modes[i].hdisplay && modes[j].vdisplay == modes[i].vdisplay) dup = true; if (dup) continue; ObjMap *m = wv_map(); wv_set(m, "w", V_NUM(modes[i].hdisplay)); wv_set(m, "h", V_NUM(modes[i].vdisplay)); wv_push_item(l, V_OBJ(m)); } return V_OBJ(l); }
 static void afterresize(void) { newback(); clampmouse(); lastx = -1000; if (!headless) { showcursor(); movecursor(); } }
 FN(s_setmode) { INT(0, w); INT(1, h); if (headless) return V_FALSE; for (int i = 0; i < nmodes; i++) if (modes[i].hdisplay == w && modes[i].vdisplay == h) { if (w == W && h == H) return V_TRUE; if (!setmode(i)) return V_FALSE; afterresize(); return V_TRUE; } return V_FALSE; }
+FN(s_follow) { // follow(w, h): take the size the window of the virtual machine asks for; lines must be a multiple of 8 wide
+  INT(0, w); INT(1, h); w &= ~7; if (headless || !told || w < 640 || h < 480 || w > 7680 || h > 4320 || (w == W && h == H)) return V_FALSE;
+  int i = nmodes < 64 ? nmodes : 63; struct drm_mode_modeinfo m = {.hdisplay = w, .hsync_start = w + 48, .hsync_end = w + 80, .htotal = w + 160, .vdisplay = h, .vsync_start = h + 3, .vsync_end = h + 9, .vtotal = h + 30, .vrefresh = 60};
+  m.clock = (uint32_t)((w + 160) * (h + 30) * 60 / 1000); snprintf(m.name, sizeof m.name, "%dx%d", w, h); modes[i] = m;
+  if (!setmode(i)) return V_FALSE; afterresize(); return V_TRUE;
+}
 FN(s_present) { // present([x, y, w, h, ...]): copy these areas of the back buffer to the screen
   if (!IS_LIST(args[0])) return wv_error("present needs a list");
   if (headless || !scan) return V_NULL;
@@ -243,7 +250,7 @@ FN(s_poll) { // wait up to `ms` for input or program output; returns a list of e
   else {
     for (int i = ndev - 1; i >= 0; i--) readdev(i);
     if (uev >= 0) { char b[4096]; ssize_t k; bool hot = false; while ((k = recv(uev, b, sizeof b - 1, 0)) > 0) { b[k] = 0; if (memmem(b, k, "SUBSYSTEM=drm", 13)) hot = true; }
-      if (hot) { int ow = W, oh = H; if (probe()) { int i = -1; for (int j = 0; j < nmodes; j++) if (modes[j].type & DRM_MODE_TYPE_PREFERRED) { i = j; break; } if (i >= 0 && (modes[i].hdisplay != ow || modes[i].vdisplay != oh) && setmode(i)) { afterresize(); event("resize"); } } } }
+      if (hot && !told) { int ow = W, oh = H; if (probe()) { int i = -1; for (int j = 0; j < nmodes; j++) if (modes[j].type & DRM_MODE_TYPE_PREFERRED) { i = j; break; } if (i >= 0 && (modes[i].hdisplay != ow || modes[i].vdisplay != oh) && setmode(i)) { afterresize(); event("resize"); } } } }
     if (moved) movecursor();
   }
   if (headless) for (int i = 0; i < queue->count; i++) if (wv_equal(wv_get(AS_MAP(queue->v[i]), "type"), wv_cstr("resize"))) afterresize();
@@ -253,5 +260,5 @@ FN(s_poll) { // wait up to `ms` for input or program output; returns a list of e
 }
 void platform_open(void) {
   gfx_open(); ObjMap *m = wv_module("screen");
-  wv_def(m, "open", s_open, 0, 2); wv_def(m, "size", s_size, 0, 0); wv_def(m, "modes", s_modes, 0, 0); wv_def(m, "set_mode", s_setmode, 2, 2); wv_def(m, "present", s_present, 1, 1); wv_def(m, "cursor", s_cursor, 1, 1); wv_def(m, "layout", s_layout, 0, 1); wv_def(m, "caps", s_caps, 0, 0); wv_def(m, "poll", s_poll, 1, 1);
+  wv_def(m, "open", s_open, 0, 2); wv_def(m, "size", s_size, 0, 0); wv_def(m, "modes", s_modes, 0, 0); wv_def(m, "set_mode", s_setmode, 2, 2); wv_def(m, "follow", s_follow, 2, 2); wv_def(m, "present", s_present, 1, 1); wv_def(m, "cursor", s_cursor, 1, 1); wv_def(m, "layout", s_layout, 0, 1); wv_def(m, "caps", s_caps, 0, 0); wv_def(m, "poll", s_poll, 1, 1);
 }
