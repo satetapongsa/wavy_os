@@ -1,0 +1,130 @@
+use core
+use icons
+use wallpaper
+let app = {id: "settings", name: "ตั้งค่า", name_en: "Settings", w: 760, h: 540, min_w: 640, min_h: 420, single: true}
+let tr = core.tr
+let pages = [["look", "palette", "รูปลักษณ์", "Appearance", 0x8e5cf7], ["wallpaper", "picture", "ภาพพื้นหลัง", "Wallpaper", 0x12a5a8], ["dock", "desktop", "Dock", "Dock", 0x3a3d45], ["display", "eye", "จอภาพ", "Display", 0x0a7aff], ["language", "language", "ภาษาและแป้นพิมพ์", "Language & Keyboard", 0xf7821b], ["time", "clock", "วันที่และเวลา", "Date & Time", 0xf4503f], ["network", "net", "เครือข่าย", "Network", 0x34b858], ["storage", "disk", "พื้นที่จัดเก็บ", "Storage", 0x6d7482], ["about", "info", "เกี่ยวกับ", "About", 0x6d7482]]
+type Settings {
+  fn init(win, page) { self.win = win
+    self.page = "look"
+    self.interval = 2000
+    self.scroll = {y: 0}
+    self.previews = {}
+    self.info = sys.info()
+    if page { self.open(page) } }
+  fn open(p) { for q in pages { if q[0] == p { self.page = p
+        self.scroll.y = 0 } } }
+  fn tick(now) => self.page == "network" or self.page == "time" or self.page == "about"
+  fn set(k, v) { core.settings[k] = v
+    core.hooks.apply() }
+  fn preview(i) { let k = "{i}{core.settings.dark}"
+    if !self.previews.has(k) { let s = gfx.surface(300, 190)
+      wallpaper.draw(s, 300, 190, i, core.settings.dark)
+      self.previews[k] = s }
+    return self.previews[k] }
+  fn line(u, y, label, sub = null) {   // one settings row; returns its middle
+    let c = core.c, x = 224, w = u.w - x - 24
+    u.g.rect(x, y, w, sub ? 58 : 48, 10, c.card)
+    u.g.text(x + 16, y + (sub ? 21 : 24), label, 13.5, c.text, 500)
+    if sub { u.g.text(x + 16, y + 40, gfx.fit(sub, w - 150, 12), 12, c.text2) }
+    return y + (sub ? 29 : 24)
+  }
+  fn fact(u, y, label, value) { let m = self.line(u, y, label)
+    u.g.text(u.w - 40, m, gfx.fit(value, u.w - 420, 13), 13, core.c.text2, 400, 2)
+    return y + 54 }
+  fn draw(u) {
+    let g = u.g, c = core.c, s = core.settings, w = u.w, h = u.h, x = 224, y = 62, r = w - 40
+    g.fill(0, 0, 200, h, c.side)
+    g.fill(200, 0, w - 200, h, c.bg)
+    g.fill(200, 0, 1, h, c.line)
+    for i, p in pages { let ry = 48 + i * 36, on = self.page == p[0]
+      if u.hit(8, ry, 184, 33) { self.page = p[0]
+        self.scroll.y = 0
+        on = true
+        u.redraw() }
+      if on { g.rect(8, ry, 184, 33, 8, c.accent) } else if u.hov { g.rect(8, ry, 184, 33, 8, c.hover) }
+      g.rect(15, ry + 5, 23, 23, 6, p[4])
+      icons.glyph(g, p[1], 18, ry + 8, 17, 0xffffff)
+      g.text(46, ry + 16.5, gfx.fit(tr(p[2], p[3]), 140, 13), 13, on ? 0xffffff : c.text) 
+      if on { g.text(x, 28, tr(p[2], p[3]), 19, c.text, 700) } }
+    match self.page {
+      "look" => {
+        let m = self.line(u, y, tr("โหมด", "Mode")), v = u.segments(r - 180, m - 14, 180, 28, [tr("สว่าง", "Light"), tr("มืด", "Dark")], s.dark ? 1 : 0)
+        if (v == 1) != s.dark { self.set("dark", v == 1) }
+        m = self.line(u, y + 58, tr("สีเน้น", "Accent colour"))
+        for i, a in core.accents { let cx = r - 12 - (core.accents.len() - 1 - i) * 30
+          if u.hit(cx - 13, m - 13, 26, 26) { self.set("accent", i) }
+          g.circle(cx, m, 10.5, a)
+          if s.accent == i { g.circle(cx, m, 4, 0xffffff) } }
+        g.rect(x, y + 128, w - x - 24, 150, 10, c.card)
+        g.text(x + 16, y + 150, tr("ตัวอย่าง", "Preview"), 12, c.text2, 600)
+        u.button(x + 16, y + 170, 110, 32, tr("ปุ่มหลัก", "Primary"), "primary")
+        u.button(x + 136, y + 170, 110, 32, tr("ปุ่มรอง", "Secondary"))
+        g.text(x + 16, y + 236, tr("ข้อความตัวอย่าง สวยงามอ่านง่ายทุกขนาด", "The quick brown fox jumps over the lazy dog"), 15, c.text)
+        g.text(x + 16, y + 260, tr("ข้อความรอง", "Secondary text"), 12.5, c.text2) }
+      "wallpaper" => {
+        let cols = max(2, floor((w - x - 10) / 170)), cw = (w - x - 24 - (cols - 1) * 14) / cols, ch = floor(cw * 0.63)
+        for i, p in wallpaper.list { let px = x + (i % cols) * (cw + 14), py = y + floor(i / cols) * (ch + 36), on = s.wallpaper == i and s.picture == ""
+          if u.hit(px, py, cw, ch) { s.picture = ""
+            self.set("wallpaper", i) }
+          g.image(self.preview(i), px, py, cw, ch, 1, 9)
+          if on { g.border(px - 3, py - 3, cw + 6, ch + 6, 12, 3, c.accent) } else if u.hov { g.border(px, py, cw, ch, 9, 2, 0x80ffffff) }
+          g.text(px + cw / 2, py + ch + 15, tr(p.name[0], p.name[1]), 12.5, on ? c.accent : c.text2, on ? 600 : 400, 1) }
+        g.text(x, h - 28, s.picture != "" ? tr("กำลังใช้รูป {core.base_name(s.picture)}", "Using {core.base_name(s.picture)}") : tr("ใช้รูปของคุณได้จากแอปรูปภาพ", "To use your own picture, open it in Photos"), 12.5, c.text2) }
+      "dock" => {
+        let m = self.line(u, y, tr("ขนาด", "Size")), v = (s.dock_size - 36) / 44, n = u.slider(r - 190, m - 12, 180, v, "size")
+        if n != v { s.dock_size = round(36 + n * 44)
+          core.hooks.apply() }
+        m = self.line(u, y + 58, tr("ขยายไอคอนเมื่อชี้", "Magnify icons on hover"))
+        if u.switch(r - 40, m - 12, s.magnify) { self.set("magnify", !s.magnify) } }
+      "display" => {
+        let now = screen.size(), l = screen.modes()
+        y = self.fact(u, y, tr("ความละเอียดตอนนี้", "Current resolution"), "{now.w} × {now.h}")
+        if l.len() == 0 { g.text(x, y + 20, tr("จอนี้เปลี่ยนความละเอียดไม่ได้", "This display has a fixed resolution"), 13, c.text2) }
+        else { u.scroll(self.scroll, x, y + 4, w - x - 14, h - y - 14, l.len() * 38 + 8)
+          for i, q in l { let ry = y + 6 + i * 38 - self.scroll.y, on = q.w == now.w and q.h == now.h
+            if u.hit(x, ry, w - x - 24, 34) and !on { let a = q.w, b = q.h, old = now
+              self.win.after(1, fn() { if !core.hooks.set_mode(a, b) { core.hooks.notify(tr("เปลี่ยนความละเอียดไม่ได้", "Could not change resolution"), "{a} × {b}", "settings") } }) }
+            g.rect(x, ry, w - x - 24, 34, 8, on ? c.accent_soft : u.hov ? c.press : c.card)
+            g.text(x + 16, ry + 17, "{q.w} × {q.h}", 13.5, c.text, on ? 600 : 400)
+            if on { icons.glyph(g, "check", r - 22, ry + 8, 18, c.accent, 2.4) } }
+          u.end_scroll(self.scroll) } }
+      "language" => {
+        let m = self.line(u, y, tr("ภาษาของระบบ", "System language")), v = u.segments(r - 180, m - 14, 180, 28, ["ไทย", "English"], s.lang == "th" ? 0 : 1)
+        if (v == 0) != (s.lang == "th") { self.set("lang", v == 0 ? "th" : "en")
+          self.win.set_title(core.hooks.app_name(app)) }
+        m = self.line(u, y + 58, tr("แป้นพิมพ์", "Keyboard"), tr("สลับด้วย Ctrl+Space หรือ Alt+Shift", "Switch with Ctrl+Space or Alt+Shift"))
+        v = u.segments(r - 180, m - 14, 180, 28, ["English", "ไทย"], screen.layout() == "th" ? 1 : 0)
+        if (v == 1) != (screen.layout() == "th") { self.set("layout", v == 1 ? "th" : "us") } }
+      "time" => { let d = core.local_date()
+        y = self.fact(u, y, tr("เวลาตอนนี้", "Current time"), "{d.day} {core.month_name(d.month)} {s.lang == "th" ? d.year + 543 : d.year}  {core.clock_text(d, true)}")
+        let m = self.line(u, y, tr("แสดงแบบ 24 ชั่วโมง", "24-hour clock"))
+        if u.switch(r - 40, m - 12, s.clock24) { self.set("clock24", !s.clock24) }
+        m = self.line(u, y + 54, tr("เขตเวลา", "Time zone"))
+        if u.icon_button(r - 130, m - 14, 28, "minus") { self.set("timezone", max(-12, s.timezone - 0.5)) }
+        g.text(r - 65, m, "UTC{s.timezone >= 0 ? "+" : ""}{s.timezone}", 13.5, c.text, 600, 1)
+        if u.icon_button(r - 28, m - 14, 28, "plus") { self.set("timezone", min(14, s.timezone + 0.5)) } }
+      "network" => { let n = core.hooks.net
+        y = self.fact(u, y, tr("สถานะ", "Status"), n.up ? tr("เชื่อมต่อแล้ว", "Connected") : tr("ไม่ได้เชื่อมต่อ", "Not connected"))
+        y = self.fact(u, y, tr("ที่อยู่ไอพี", "IP address"), n.ip != "" ? n.ip : "—")
+        let st = sys.stats()
+        y = self.fact(u, y, tr("รับแล้ว", "Received"), core.size_text(st.net_rx ?? 0))
+        y = self.fact(u, y, tr("ส่งแล้ว", "Sent"), core.size_text(st.net_tx ?? 0)) }
+      "storage" => { let q = fs.space(core.home) ?? {total: 1, free: 1}, used = q.total - q.free, live = fs.read("/run/wavy-live") != null
+        g.rect(x, y, w - x - 24, 96, 10, c.card)
+        g.text(x + 16, y + 24, tr("ไฟล์ของคุณ", "Your files"), 13.5, c.text, 600)
+        g.text(r, y + 24, tr("ใช้ {core.size_text(used)} จาก {core.size_text(q.total)}", "{core.size_text(used)} of {core.size_text(q.total)} used"), 12.5, c.text2, 400, 2)
+        g.rect(x + 16, y + 46, w - x - 56, 14, 7, c.press)
+        g.rect(x + 16, y + 46, max(14, (w - x - 56) * used / q.total), 14, 7, c.accent)
+        g.text(x + 16, y + 78, live ? tr("กำลังรันจากแผ่น ไฟล์จะหายเมื่อปิดเครื่อง", "Running from the disc: files are lost at shutdown") : tr("ไฟล์ถูกเก็บถาวรบนดิสก์", "Files are kept on the disk"), 12.5, live ? c.orange : c.text2) }
+      "about" => { let q = self.info, st = sys.stats()
+        icons.tile(g, x + (w - x - 24) / 2 - 44, 52, 88, 0x5ad1f5, 0x4a35c9)
+        icons.logo(g, x + (w - x - 24) / 2 - 38, 58, 76, 0xffffff)
+        g.text(x + (w - x - 24) / 2, 158, "Wavy OS", 24, c.text, 700, 1)
+        g.text(x + (w - x - 24) / 2, 182, tr("รุ่น 1.0 “คลื่นแรก”", "Version 1.0 “First Wave”"), 13, c.text2, 400, 1)
+        y = 204
+        for f in [[tr("แกนระบบ", "Kernel"), "Linux {q.kernel ?? "?"}"], [tr("ภาษา", "Language"), "Wavy 1.0"], [tr("หน่วยประมวลผล", "Processor"), "{q.cpu ?? "?"} ({q.cores})"], [tr("หน่วยความจำ", "Memory"), core.size_text(st.mem_total ?? 0)], [tr("จอภาพ", "Display"), "{screen.size().w} × {screen.size().h}"]] { y = self.fact(u, y, f[0], f[1]) } }
+    }
+  }
+}
+fn start(win, arg) => Settings(win, type_of(arg) == "string" ? arg : null)

@@ -1,0 +1,82 @@
+use core
+let app = {id: "monitor", name: "ตัวตรวจระบบ", name_en: "Activity Monitor", w: 720, h: 540, min_w: 560, min_h: 380, single: true}
+let tr = core.tr
+type Monitor {
+  fn init(win) { self.win = win
+    self.interval = 1000
+    self.scroll = {y: 0}
+    self.cpu = []
+    self.mem = []
+    self.last = null
+    self.ticks = {}
+    self.sel = null
+    self.by = 0
+    self.procs = []
+    self.info = sys.info()
+    self.tick(0) }
+  fn tick(now) {
+    let s = sys.stats(), l = sys.processes(), old = self.last
+    self.stats = s
+    let total = old ? max(1, s.cpu_total - old.cpu_total) : 1
+    if old { self.cpu.push(clamp(1 - (s.cpu_idle - old.cpu_idle) / total, 0, 1))
+      self.rx = max(0, s.net_rx - old.net_rx)
+      self.tx = max(0, s.net_tx - old.net_tx) }
+    self.mem.push((s.mem_total - s.mem_free) / s.mem_total)
+    if self.cpu.len() > 90 { self.cpu.remove_at(0) }
+    if self.mem.len() > 90 { self.mem.remove_at(0) }
+    let seen = {}
+    for p in l { seen[p.pid] = p.ticks
+      p.cpu = old and self.ticks.has(p.pid) ? (p.ticks - self.ticks[p.pid]) / total * 100 : 0 }
+    self.ticks = seen
+    self.last = s
+    self.procs = l.sort(self.by == 0 ? fn(a, b) => b.cpu == a.cpu ? b.mem - a.mem : b.cpu - a.cpu : self.by == 1 ? fn(a, b) => b.mem - a.mem : fn(a, b) => a.name.lower() <= b.name.lower())
+    return true
+  }
+  fn chart(u, x, y, w, h, data, color, title, value) {
+    let g = u.g, c = core.c, n = data.len()
+    g.rect(x, y, w, h, 12, c.card)
+    g.text(x + 14, y + 18, title, 12.5, c.text2, 600)
+    g.text(x + w - 14, y + 18, value, 14, c.text, 700, 2)
+    let gx = x + 12, gy = y + 36, gw = w - 24, gh = h - 48
+    for i in 0..3 { g.fill(gx, gy + i * gh / 2, gw, 1, c.line) }
+    if n > 1 { let d = "", x0 = gx + gw - (n - 1) * gw / 89
+      for i, v in data { d += "{i == 0 ? "M" : "L"}{round(x0 + i * gw / 89, 1)} {round(gy + gh * (1 - v), 1)} " }
+      g.path(d + "L{gx + gw} {gy + gh} L{x0} {gy + gh} Z", 0, 0, 1, gfx.alpha(color, 0.35), gfx.alpha(color, 0.04))
+      g.stroke(d, 0, 0, 1, 1.8, color) }
+  }
+  fn draw(u) {
+    let g = u.g, c = core.c, w = u.w, h = u.h, s = self.stats, cw = (w - 42) / 2
+    g.fill(0, 0, w, h, c.bg)
+    u.titlebar(core.hooks.app_name(app))
+    self.chart(u, 14, 54, cw, 130, self.cpu, c.accent, tr("หน่วยประมวลผล", "CPU"), "{round((self.cpu.last() ?? 0) * 100)}%")
+    self.chart(u, 28 + cw, 54, cw, 130, self.mem, c.green, tr("หน่วยความจำ", "Memory"), "{core.size_text(s.mem_total - s.mem_free)} / {core.size_text(s.mem_total)}")
+    let up = floor(s.uptime), t = tr("เปิดมาแล้ว {floor(up / 3600)} ชม. {floor(up / 60) % 60} นาที   ·   รับ {core.size_text(self.rx ?? 0)}/วิ   ส่ง {core.size_text(self.tx ?? 0)}/วิ", "Up {floor(up / 3600)} h {floor(up / 60) % 60} min   ·   in {core.size_text(self.rx ?? 0)}/s   out {core.size_text(self.tx ?? 0)}/s")
+    g.text(18, 204, t, 12.5, c.text2)
+    let nb = u.segments(w - 254, 192, 240, 26, [tr("ซีพียู", "CPU"), tr("ความจำ", "Memory"), tr("ชื่อ", "Name")], self.by)
+    if nb != self.by { self.by = nb
+      self.tick(0) }
+    let top = 228
+    g.text(24, top + 12, tr("โปรแกรม", "Process"), 11.5, c.text2, 600)
+    g.text(w - 240, top + 12, "PID", 11.5, c.text2, 600, 2)
+    g.text(w - 140, top + 12, "CPU", 11.5, c.text2, 600, 2)
+    g.text(w - 28, top + 12, tr("หน่วยความจำ", "Memory"), 11.5, c.text2, 600, 2)
+    g.fill(0, top + 25, w, 1, c.line)
+    u.scroll(self.scroll, 0, top + 26, w, h - top - 26 - 44, self.procs.len() * 26 + 6)
+    for i, p in self.procs { let y = top + 29 + i * 26 - self.scroll.y
+      if u.pressed(8, y, w - 24, 26) { self.sel = p.pid }
+      let on = self.sel == p.pid
+      if on { g.rect(8, y, w - 22, 26, 6, c.accent) } else if i % 2 == 1 { g.rect(8, y, w - 22, 26, 6, c.card) }
+      let f = on ? 0xffffff : c.text
+      g.text(24, y + 13, p.name, 13, f)
+      g.text(w - 240, y + 13, p.pid, 12.5, f, 400, 2)
+      g.text(w - 140, y + 13, "{round(p.cpu, 1)}%", 12.5, f, 400, 2)
+      g.text(w - 28, y + 13, core.size_text(p.mem), 12.5, f, 400, 2) }
+    u.end_scroll(self.scroll)
+    g.fill(0, h - 44, w, 44, c.bar)
+    g.fill(0, h - 44, w, 1, c.line)
+    if u.button(w - 152, h - 37, 138, 30, tr("จบโปรแกรม", "Quit Process")) and self.sel { let pid = self.sel
+      self.win.ask(tr("จบโปรแกรมนี้หรือไม่", "Quit this process?"), "PID {pid}", [tr("ยกเลิก", "Cancel"), tr("จบ", "Quit")], fn(i, t) { if i == 1 and !sys.kill(pid) { core.hooks.notify(tr("จบโปรแกรมไม่ได้", "Could not quit"), tr("เป็นโปรแกรมของระบบ", "It belongs to the system"), "monitor") } }) }
+    g.text(18, h - 22, tr("{self.procs.len()} โปรแกรม", "{self.procs.len()} processes"), 12.5, c.text2)
+  }
+}
+fn start(win, arg) => Monitor(win)
