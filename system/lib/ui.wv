@@ -1,0 +1,301 @@
+// Interface toolkit. A view draws itself in draw(ui); widgets return true when used.
+use core
+use icons
+
+fn next_char(s, i) {   // step over a whole visible character (Thai vowels and tone marks stay attached)
+  let n = s.len()
+  i += 1
+  while i < n and gfx.combining(s[i]) { i += 1 }
+  return min(i, n)
+}
+fn prev_char(s, i) {
+  i -= 1
+  while i > 0 and gfx.combining(s[i]) { i -= 1 }
+  return max(i, 0)
+}
+let punct = " \t.,;:()[]\{}<>/\\|=+-*&^%$#@!?\"'`~"
+fn word_left(s, i) {
+  while i > 0 and punct.has(s[i - 1]) { i -= 1 }
+  while i > 0 and !punct.has(s[i - 1]) { i -= 1 }
+  return i
+}
+fn word_right(s, i) {
+  let n = s.len()
+  while i < n and punct.has(s[i]) { i += 1 }
+  while i < n and !punct.has(s[i]) { i += 1 }
+  return i
+}
+fn nearest(xs, x) {   // caret index closest to x
+  let best = 0, d = math.inf
+  for i, v in xs { if abs(v - x) < d { best = i
+      d = abs(v - x) } }
+  return best
+}
+fn field_state(text = "") => {text, cur: text.len(), sel: null, off: 0}
+
+type UI {
+  fn init(win) {
+    self.win = win
+    self.g = null
+    self.w = 0
+    self.h = 0
+    self.ev = null          // the event being handled in this pass, or null
+    self.mx = -1
+    self.my = -1
+    self.n = 0
+    self.rects = []         // interactive areas of the last pass
+    self.active = null
+    self.focus = null
+    self.hov = false
+    self.act = false
+    self.cursor = "arrow"
+    self.clips = []
+    self.focused = true
+    self.clicks = 1
+    self.again = false      // ask for another pass
+  }
+  fn begin(g, w, h, ev) {
+    self.g = g
+    self.w = w
+    self.h = h
+    self.ev = ev
+    self.n = 0
+    self.rects = []
+    self.clips = []
+    self.cursor = "arrow"
+    self.again = false
+    g.noclip()
+  }
+  fn finish() {
+    if self.ev and self.ev.type == "up" { self.active = null }
+    self.ev = null
+  }
+  fn redraw() { self.again = true }
+  // ---- areas
+  fn inside(x, y, w, h) {
+    if self.mx < x or self.my < y or self.mx >= x + w or self.my >= y + h { return false }
+    for q in self.clips { if self.mx < q[0] or self.my < q[1] or self.mx >= q[0] + q[2] or self.my >= q[1] + q[3] { return false } }
+    return true
+  }
+  fn clip(x, y, w, h) {
+    self.g.clip(x, y, w, h)
+    self.clips.push([x, y, w, h])
+  }
+  fn unclip() {
+    self.g.unclip()
+    self.clips.pop()
+  }
+  // Make an area clickable. Returns true on click; hov and act tell how to draw it.
+  fn hit(x, y, w, h, id = null) {
+    self.n += 1
+    if id == null { id = self.n }
+    let over = self.inside(x, y, w, h), e = self.ev
+    self.rects.push(over)
+    self.hov = over and (self.active == null or self.active == id)
+    self.act = self.active == id
+    if e == null or e.used { return false }
+    if e.type == "down" and e.button == 0 and over { self.active = id
+      self.act = true
+      e.used = true }
+    else if e.type == "up" and e.button == 0 and self.active == id { e.used = true
+      self.act = false
+      return over }
+    return false
+  }
+  fn pressed(x, y, w, h) {   // reacts on mouse down instead of on release
+    let e = self.ev
+    self.rects.push(self.inside(x, y, w, h))
+    if e and !e.used and e.type == "down" and e.button == 0 and self.inside(x, y, w, h) { e.used = true
+      return true }
+    return false
+  }
+  fn right_clicked(x, y, w, h) {
+    let e = self.ev
+    if e and !e.used and e.type == "down" and e.button == 1 and self.inside(x, y, w, h) { e.used = true
+      return true }
+    return false
+  }
+  // Dragging: returns null, or the mouse position while the button is held
+  fn drag(x, y, w, h, id) {
+    self.hit(x, y, w, h, id)
+    return self.active == id ? [self.mx, self.my] : null
+  }
+  fn key(name) {   // true when this key arrives in this pass, for example key("ctrl+s")
+    let e = self.ev
+    if !e or e.used or e.type != "key" { return false }
+    let parts = name.split("+"), k = parts.last()
+    if e.key != k or (e.ctrl or e.cmd) != parts.has("ctrl") or e.shift != parts.has("shift") { return false }
+    e.used = true
+    return true
+  }
+  // ---- widgets
+  fn text(x, y, s, size = 13, color = null, weight = 400, align = 0) => self.g.text(x, y, s, size, color ?? core.c.text, weight, align)
+  fn label(x, y, w, s, size = 13, color = null, weight = 400) => self.g.text(x, y, gfx.fit(s, w, size, weight), size, color ?? core.c.text, weight)
+  fn paragraph(x, y, w, s, size = 13, color = null, lead = 1.5) {
+    for line in gfx.wrap(s, w, size, 400) { self.g.text(x, y + size * lead / 2, line, size, color ?? core.c.text2)
+      y += size * lead }
+    return y
+  }
+  fn button(x, y, w, h, label, kind = "plain") {
+    let c = core.c, on = self.hit(x, y, w, h), r = min(8, h / 2)
+    if kind == "primary" { self.g.rect(x, y, w, h, r, self.act ? gfx.mix(c.accent, 0x000000, 0.18) : self.hov ? gfx.mix(c.accent, 0xffffff, 0.1) : c.accent) }
+    else if kind == "danger" { self.g.rect(x, y, w, h, r, self.act ? gfx.mix(c.red, 0x000000, 0.18) : c.red) }
+    else { self.g.rect(x, y + 1, w, h, r, 0x12000000)
+      self.g.rect(x, y, w, h, r, c.button)
+      if self.act or self.hov { self.g.rect(x, y, w, h, r, self.act ? c.press : c.hover) }
+      self.g.border(x, y, w, h, r, 1, c.button_line) }
+    self.g.text(x + w / 2, y + h / 2, label, 13, kind == "plain" ? c.text : 0xffffff, 500, 1)
+    return on
+  }
+  fn icon_button(x, y, s, glyph, on = true, tint = null, selected = false) {
+    let c = core.c, used = self.hit(x, y, s, s)
+    if selected { self.g.rect(x, y, s, s, 7, c.press) }
+    if on and (self.hov or self.act) { self.g.rect(x, y, s, s, 7, self.act ? c.press : c.hover) }
+    icons.glyph(self.g, glyph, x + s * 0.18, y + s * 0.18, s * 0.64, on ? (tint ?? c.text2) : c.text3)
+    return used and on
+  }
+  fn switch(x, y, on) {   // returns true when toggled
+    let c = core.c, used = self.hit(x, y, 40, 24)
+    self.g.rect(x, y, 40, 24, 12, on ? c.accent : (core.settings.dark ? 0x4b4e57 : 0xd3d6dd))
+    self.g.circle(x + (on ? 28 : 12), y + 12.8, 10, 0x22000000)
+    self.g.circle(x + (on ? 28 : 12), y + 12, 10, 0xffffff)
+    return used
+  }
+  fn slider(x, y, w, v, id) {   // v in 0..1; returns the new value
+    let c = core.c, d = self.drag(x - 8, y, w + 16, 24, id)
+    if d { v = clamp((d[0] - x) / w, 0, 1) }
+    self.g.rect(x, y + 10, w, 4, 2, core.settings.dark ? 0x4b4e57 : 0xd9dce2)
+    self.g.rect(x, y + 10, max(4, w * v), 4, 2, c.accent)
+    self.g.circle(x + w * v, y + 13, 10, 0x26000000)
+    self.g.circle(x + w * v, y + 12, 9.5, 0xffffff)
+    return v
+  }
+  fn segments(x, y, w, h, names, at) {   // returns the chosen index
+    let c = core.c, sw = w / names.len()
+    self.g.rect(x, y, w, h, 8, c.press)
+    for i, n in names {
+      if self.hit(x + i * sw, y, sw, h) { at = i }
+      if i == at { self.g.rect(x + i * sw + 2, y + 3, sw - 4, h - 4, 6, 0x18000000)
+        self.g.rect(x + i * sw + 2, y + 2, sw - 4, h - 4, 6, core.settings.dark ? 0x5a5e69 : 0xffffff) }
+      self.g.text(x + i * sw + sw / 2, y + h / 2, n, 12.5, c.text, i == at ? 600 : 400, 1)
+    }
+    return at
+  }
+  fn row(x, y, w, h, label, glyph = null, selected = false, tint = null) {   // sidebar entry
+    let c = core.c, used = self.hit(x, y, w, h)
+    if selected { self.g.rect(x, y, w, h, 7, self.focused ? c.accent : c.press) }
+    else if self.hov { self.g.rect(x, y, w, h, 7, c.hover) }
+    let fg = selected and self.focused ? 0xffffff : c.text
+    if glyph { icons.glyph(self.g, glyph, x + 8, y + h / 2 - 8.5, 17, selected and self.focused ? 0xffffff : (tint ?? c.accent)) }
+    self.g.text(x + (glyph ? 32 : 10), y + h / 2, gfx.fit(label, w - (glyph ? 40 : 18), 13), 13, fg, selected ? 500 : 400)
+    return used
+  }
+  // Single-line text box. `st` comes from field_state(). Returns "enter", "change" or null.
+  fn field(st, x, y, w, h, hint = "", opts = null) {
+    let c = core.c, g = self.g, e = self.ev, res = null, size = opts ? (opts.size ?? 13) : 13, padl = opts and opts.glyph ? 30 : 9, plain = opts and opts.plain
+    self.n += 1
+    let over = self.inside(x, y, w, h)
+    self.rects.push(over)
+    if over { self.cursor = "text" }
+    let secret = opts and opts.secret, shown = secret ? "•".repeat(st.text.len()) : st.text
+    let xs = gfx.xs(shown, size), n = st.text.len()
+    st.cur = clamp(st.cur, 0, n)
+    if e and e.type == "down" and !e.used {
+      if over { e.used = true
+        self.focus = st
+        self.active = st
+        st.cur = nearest(xs, self.mx - x - padl + st.off)
+        st.sel = self.clicks == 1 ? st.cur : 0
+        if self.clicks > 1 { st.cur = n } }
+      else if self.focus == st and !(opts and opts.keep) { self.focus = null }
+    }
+    if self.active == st and e and e.type == "move" { st.cur = nearest(xs, self.mx - x - padl + st.off) }
+    if self.focus == st and e and e.type == "key" and !e.used {
+      let before = st.text
+      let a = st.sel == null ? st.cur : min(st.sel, st.cur), b = st.sel == null ? st.cur : max(st.sel, st.cur)
+      let mod = e.ctrl or e.cmd, take = true
+      fn put(s) { st.text = st.text.sub(0, a) + s + st.text.sub(b)
+        st.cur = a + s.len()
+        st.sel = null }
+      fn move(to) { if e.shift { if st.sel == null { st.sel = st.cur } } else { st.sel = null }
+        st.cur = to }
+      match e.key {
+        "enter" => res = "enter"
+        "left" => move(!e.shift and a != b ? a : mod ? word_left(st.text, st.cur) : prev_char(st.text, st.cur))
+        "right" => move(!e.shift and a != b ? b : mod ? word_right(st.text, st.cur) : st.cur < n ? next_char(st.text, st.cur) : n)
+        "home", "up" => move(0)
+        "end", "down" => move(n)
+        "backspace" => { if a != b { put("") } else if st.cur > 0 { a = mod ? word_left(st.text, st.cur) : st.cur - 1
+            put("") } }
+        "delete" => { if a != b { put("") } else if st.cur < n { b = next_char(st.text, st.cur)
+            put("") } }
+        else => {
+          if mod and e.key == "a" { st.sel = 0
+            st.cur = n }
+          else if mod and (e.key == "c" or e.key == "x") { if a != b and !secret { core.clipboard.text = st.text.sub(a, b)
+              if e.key == "x" { put("") } } }
+          else if mod and e.key == "v" { put(core.clipboard.text.replace("\n", " ")) }
+          else if !mod and !e.alt and e.text != "" { put(e.text) }
+          else { take = false }
+        }
+      }
+      if take { e.used = true }
+      if st.text != before { res = "change"
+        n = st.text.len()
+        shown = secret ? "•".repeat(n) : st.text
+        xs = gfx.xs(shown, size) }
+    }
+    let on = self.focus == st and self.focused, inner = w - padl - 9
+    let cx = xs[min(st.cur, xs.len() - 1)]
+    if cx - st.off > inner { st.off = cx - inner }
+    if cx < st.off { st.off = cx }
+    if xs.last() < inner { st.off = 0 }
+    if !plain {
+      g.rect(x, y, w, h, 7, c.field)
+      if on { g.border(x - 2, y - 2, w + 4, h + 4, 9, 3, gfx.alpha(c.accent, 0.4)) }
+      g.border(x, y, w, h, 7, 1, on ? c.accent : c.field_line)
+    }
+    if opts and opts.glyph { icons.glyph(g, opts.glyph, x + 8, y + h / 2 - 8, 16, c.text3) }
+    g.clip(x + padl - 2, y, inner + 6, h)
+    if st.text == "" { g.text(x + padl, y + h / 2, hint, size, c.text3) }
+    if on and st.sel != null and st.sel != st.cur { let p = xs[min(st.sel, n)], q = cx
+      g.fill(x + padl - st.off + min(p, q), y + h / 2 - size * 0.8, abs(q - p), size * 1.6, gfx.alpha(c.accent, 0.3)) }
+    g.text(x + padl - st.off, y + h / 2, shown, size, c.text)
+    if on { g.fill(x + padl - st.off + cx, y + h / 2 - size * 0.7, 1.6, size * 1.4, c.accent) }
+    g.unclip()
+    return res
+  }
+  // Scrollable area: st = {y: 0}. Call end_scroll() after drawing the content at (y - st.y).
+  fn scroll(st, x, y, w, h, content) {
+    let e = self.ev, lim = max(0, content - h)
+    if e and e.type == "scroll" and !e.used and self.inside(x, y, w, h) { let old = st.y
+      st.y = clamp(st.y + e.dy * 56, 0, lim)
+      e.used = true }
+    st.y = floor(clamp(st.y, 0, lim))
+    if lim > 0 {
+      let bh = max(28, h * h / content), id = st, by = y + 2 + (h - bh - 4) * st.y / lim
+      let e2 = self.ev
+      if e2 and e2.type == "down" and !e2.used and e2.button == 0 and self.inside(x + w - 12, y, 12, h) { e2.used = true
+        self.active = st
+        st.grab = self.my >= by and self.my < by + bh ? self.my - by : bh / 2 }
+      if self.active == st { st.y = floor(clamp((self.my - st.grab - y - 2) / (h - bh - 4), 0, 1) * lim)
+        by = y + 2 + (h - bh - 4) * st.y / lim }
+      st.bar = [x + w - 8, by, 5, bh, self.active == st or self.inside(x + w - 12, y, 12, h)]
+      self.rects.push(self.inside(x + w - 12, y, 12, h))
+    } else { st.bar = null }
+    self.clip(x, y, w, h)
+  }
+  fn end_scroll(st) {
+    if st.bar { let b = st.bar
+      self.g.rect(b[0] - (b[4] ? 2 : 0), b[1], b[2] + (b[4] ? 2 : 0), b[3], 3, core.settings.dark ? 0x60ffffff : 0x55000000) }
+    self.unclip()
+  }
+  // Standard title bar; traffic lights are added by the desktop. Returns the height.
+  fn titlebar(title, h = 40) {
+    let c = core.c
+    self.g.fill(0, 0, self.w, h, c.bar)
+    self.g.fill(0, h - 1, self.w, 1, c.line)
+    self.g.text(self.w / 2, h / 2, gfx.fit(title, self.w - 190, 13, 600), 13, self.focused ? c.text : c.text3, 600, 1)
+    return h
+  }
+}

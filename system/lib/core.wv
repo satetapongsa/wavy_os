@@ -1,0 +1,96 @@
+// Shared system state: settings, colours, language, clipboard and hooks into the desktop.
+
+let home = sys.env("HOME") ?? "/home/wavy"
+let conf_dir = home + "/.config"
+let conf_file = conf_dir + "/wavy.json"
+
+let settings = {
+  lang: "th", dark: false, accent: 0, wallpaper: 0, dock_size: 52, magnify: true, clock24: true,
+  timezone: 7, layout: "us", mode: "", picture: "",
+}
+fn load() {
+  let saved = json.parse(fs.read(conf_file) ?? "") ?? {}
+  if type_of(saved) != "map" { saved = {} }
+  // only known keys with the right type are accepted, so a damaged file cannot break the desktop
+  for k, v in settings { if saved.has(k) and type_of(saved[k]) == type_of(v) { settings[k] = saved[k] } }
+  settings.accent = clamp(floor(settings.accent), 0, accents.len() - 1)
+  settings.dock_size = clamp(settings.dock_size, 36, 80)
+  settings.timezone = clamp(settings.timezone, -12, 14)
+}
+fn save() {
+  if !fs.exists(conf_dir) { fs.mkdir(conf_dir) }
+  return fs.write(conf_file, json.str(settings))
+}
+fn tr(th, en) => settings.lang == "th" ? th : en
+
+// ---- colours
+let accents = [0x0a7aff, 0x8e5cf7, 0xf0529c, 0xf4503f, 0xf7821b, 0xf5b90a, 0x34b858, 0x12a5a8]
+let c = {}
+fn recolor() {
+  let light = {
+    bg: 0xffffff, side: 0xf0f2f6, bar: 0xf7f8fa, text: 0x1c1d21, text2: 0x6c7079, text3: 0xa5a9b2, line: 0xe2e4e9, field: 0xffffff, field_line: 0xd3d6dd,
+    hover: 0x10000000, press: 0x1e000000, card: 0xf6f7f9, button: 0xffffff, button_line: 0xd3d6dd, glass: 0xb0f6f7fb, menu: 0xd0f6f7fb, bartext: 0x17181b, select: 0x33000000, code: 0xfbfcfd,
+  }
+  let dark = {
+    bg: 0x1f2024, side: 0x27292f, bar: 0x2a2c32, text: 0xf0f1f4, text2: 0x9da1ac, text3: 0x676b76, line: 0x393c44, field: 0x17181b, field_line: 0x44474f,
+    hover: 0x14ffffff, press: 0x24ffffff, card: 0x2a2c32, button: 0x3a3d45, button_line: 0x4b4e57, glass: 0x90202126, menu: 0xc42a2c32, bartext: 0xffffff, select: 0x33ffffff, code: 0x191a1e,
+  }
+  c.merge(settings.dark ? dark : light)
+  c.accent = accents[settings.accent]
+  c.accent_soft = gfx.alpha(c.accent, settings.dark ? 0.32 : 0.16)
+  c.red = 0xf4453a
+  c.green = 0x30b956
+  c.orange = 0xf7941d
+}
+
+// ---- small helpers used by many apps
+let clipboard = {text: "", files: [], cut: false}
+let hooks = {}   // filled in by the desktop: open_app, notify, dialog, menu, refresh ...
+
+fn local_date(unix = null) => time.date(unix ?? time.unix(), settings.timezone)
+let months_th = ["มกราคม", "กุมภาพันธ์", "มีนาคม", "เมษายน", "พฤษภาคม", "มิถุนายน", "กรกฎาคม", "สิงหาคม", "กันยายน", "ตุลาคม", "พฤศจิกายน", "ธันวาคม"]
+let months_en = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
+let days_th = ["อา.", "จ.", "อ.", "พ.", "พฤ.", "ศ.", "ส."]
+let days_en = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
+fn month_name(m) => settings.lang == "th" ? months_th[m - 1] : months_en[m - 1]
+fn day_name(d) => settings.lang == "th" ? days_th[d] : days_en[d]
+fn two(n) => str(n).pad(2, "0")
+fn clock_text(d, secs = false) {
+  let tail = secs ? ":" + two(d.sec) : ""
+  if settings.clock24 { return "{two(d.hour)}:{two(d.min)}{tail}" }
+  let h = d.hour % 12
+  return "{h == 0 ? 12 : h}:{two(d.min)}{tail} {d.hour < 12 ? "AM" : "PM"}"
+}
+fn size_text(n) {
+  if n < 1024 { return "{n} B" }
+  for unit in ["KB", "MB", "GB", "TB"] {
+    n = n / 1024
+    if n < 1000 or unit == "TB" { return "{round(n, n < 10 ? 1 : 0)} {unit}" }
+  }
+}
+fn base_name(path) {
+  let i = path.rfind("/")
+  return i < 0 ? path : path.sub(i + 1)
+}
+fn dir_name(path) {
+  let i = path.rfind("/")
+  return i <= 0 ? "/" : path.sub(0, i)
+}
+fn ext(path) {
+  let n = base_name(path), i = n.rfind(".")
+  return i <= 0 ? "" : n.sub(i + 1).lower()
+}
+fn join(a, b) => a == "/" ? "/" + b : a + "/" + b
+// a free name such as "photo 2.png" when "photo.png" is taken
+fn free_name(dir, name) {
+  if !fs.exists(join(dir, name)) { return name }
+  let e = ext(name), stem = e == "" ? name : name.sub(0, name.len() - e.len() - 1), i = 2
+  while fs.exists(join(dir, "{stem} {i}" + (e == "" ? "" : "." + e))) { i += 1 }
+  return "{stem} {i}" + (e == "" ? "" : "." + e)
+}
+fn ease(t) { t = clamp(t, 0, 1)
+  return 1 - math.pow(1 - t, 3) }
+fn smooth(t) { t = clamp(t, 0, 1)
+  return t * t * (3 - 2 * t) }
+load()
+recolor()
