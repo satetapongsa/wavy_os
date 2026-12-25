@@ -1,0 +1,18 @@
+print([3, 1, 2].sort(), ["b", "a"].sort(), [3, 1, 2].sort(fn(a, b) => b - a), [5, 4].sort(fn(a, b) => a <= b)) // expect: [1, 2, 3] ["a", "b"] [3, 2, 1] [4, 5]
+print([1, 2, 3, 4].filter(fn(x) => x % 2 == 0), [1, 2, 3].reduce(fn(a, b) => a + b, 0), [1, 2, 3].slice(1), ["a", "b"].join("-")) // expect: [2, 4] 6 [2, 3] a-b
+print("a,b,c".split(","), " x ".trim() + "|", "ABC".lower(), "กขค".sub(1, 2), "กขค".find("ค"), "aXbX".replace("X", "--")) // expect: ["a", "b", "c"] x| abc ข 2 a--b--
+print("7".pad(3, "0"), "ab".pad(-4) + "|", num("12.5"), num("x"), num(" 3 ")) // expect: 007 ab  | 12.5 null 3
+let j = json.parse('{"a": [1, 2.5, true, null], "b": {"c": "\u0e01\n"}}')
+print(j.a, json.str(j)) // expect: [1, 2.5, true, null] {"a":[1,2.5,true,null],"b":{"c":"ก\n"}}
+print(json.parse("[1,"), json.parse("[1] x"), json.parse("[" .repeat(500))) // expect: null null null
+let d = time.date(0)
+print(d.year, d.month, d.day, d.weekday, time.make(2024, 3, 1)) // expect: 1970 1 1 4 1709251200
+let p = "/tmp/wavy_test.txt"
+print(fs.write(p, "hi\n"), fs.append(p, "yo"), fs.read(p).split("\n"), fs.stat(p).size, fs.remove(p), fs.exists(p), fs.read("/nope")) // expect: true true ["hi", "yo"] 5 true false null
+let big = {}
+for i in 0..1000 { big["k{i}"] = i }
+for i in 0..1000 { if i % 3 != 0 { big.remove("k{i}") } }
+print(big.len(), big.k999, big.k998, big.keys().slice(0, 3)) // expect: 334 999 null ["k0", "k3", "k6"]
+let junk = null
+for i in 0..300000 { junk = [i, "s{i}", {v: i}] }
+print(junk, big.k3, memory_used() < 60000000) // expect: [299999, "s299999", {v: 299999}] 3 true

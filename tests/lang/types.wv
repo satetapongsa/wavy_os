@@ -1,0 +1,42 @@
+type Shape {
+  fn init(name) { self.name = name }
+  fn area() => 0
+  fn describe() => "{self.name}: {self.area()}"
+}
+type Square < Shape {
+  fn init(s) { super.init("สี่เหลี่ยม")
+    self.s = s }
+  fn area() => self.s * self.s
+  fn describe() => "[" + super.describe() + "]"
+}
+let q = Square(4)
+print(q.describe()) // expect: [สี่เหลี่ยม: 16]
+let f = q.area
+q.s = 5
+print(f(), type_of(q)) // expect: 25 Square
+fn local() { type P { fn init(x) { self.x = x }
+    fn twice() => self.x * 2 }
+  return P(21).twice() }
+print(local()) // expect: 42
+match 3 { 1, 2 => print("no")
+  3 => { print("three") }
+  else => print("else") }
+// expect: three
+fn kind(x) { match type_of(x) { "string" => return "s", "number" => return "n", else => return "?" } }
+print(kind("a"), kind(1), kind([])) // expect: s n ?
+try { throw "boom" } catch e { print("got", e) } // expect: got boom
+fn deep() { try { return missing2() } catch { return "caught" } }
+fn missing2() { return [1][5] }
+print(deep()) // expect: caught
+for n in 0..5 { try { if n == 1 { continue }
+    if n == 3 { break }
+    print("n", n) } catch e { print(e) } }
+// expect: n 0
+// expect: n 2
+let r = guard(1000, fn() => [3, 1, 2].map(fn(x) { if x == 2 { throw "in map" }
+  return x }))
+print(r.ok, r.error) // expect: false in map
+let t = guard(50, fn() { try { while true { } } catch { print("must not run") } })
+print(t.ok, "took too long" in t.error) // expect: false true
+fn rec() { return rec() + 1 }
+print("stack overflow" in guard(0, rec).error) // expect: true

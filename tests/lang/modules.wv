@@ -1,0 +1,6 @@
+use "lib/helper.wv" as h
+let after = "ok"
+use "lib/helper.wv" as again
+print(h.shared, h.bump(), again.shared, after) // expect: 41 42 42 ok
+h.shared = 7
+print(again.bump()) // expect: 8

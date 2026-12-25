@@ -1,0 +1,19 @@
+use "../../system/lib/html.wv" as html
+fn check(name, ok) { if !ok { print("FAIL html: " + name) } }
+let r = html.parse('<head><title>A &amp; B</title><style>x</style></head><nav>menu</nav><h1>Hi</h1><p>one <b>two</b> <a href="/x?a=1&amp;b=2">link</a><script>evil("<p>no</p>")</script><ul><li>i1<li>i2</ul>')
+check("title", r.title == "A & B")
+check("title is not repeated", r.blocks[0].text == "menu")
+check("heading", r.blocks[1].kind == "h1" and r.blocks[1].text == "Hi")
+check("paragraph", r.blocks[2].text.trim() == "one two link")
+check("link", r.blocks[2].links[0][2] == "/x?a=1&b=2")
+check("script removed", !json.str(r).has("evil"))
+check("list", r.blocks[3].kind == "li" and r.blocks[4].text == "i2")
+let long = "word ".repeat(120)
+check("main only", html.parse("<nav>menu</nav><main><p>{long}</main><footer>f").blocks.len() == 1)
+check("short main keeps all", html.parse("<nav>menu</nav><main>x</main><footer>f").blocks.len() == 3)
+check("broken input", html.parse("<p <a <<< &#xffffffff; &#0; <!-- ").blocks.len() >= 0)
+check("relative", html.resolve("https://a.b/c/d?x", "../e") == "https://a.b/e")
+check("absolute path", html.resolve("https://a.b", "/e") == "https://a.b/e")
+check("scheme kept", html.resolve("https://a.b/c", "//z.y/q") == "https://z.y/q")
+for bad in ["javascript:alert(1)", "data:text/html,x", "file:///etc/passwd", "JaVaScRiPt:x", " javascript:x"] { check("refuses {bad}", html.resolve("https://a.b/", bad.trim()) == null) }
+check("file page cannot link", html.resolve("file:///home/a.html", "/etc/passwd") == null)

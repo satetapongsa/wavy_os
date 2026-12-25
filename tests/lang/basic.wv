@@ -1,0 +1,46 @@
+print(1 + 2 * 3, 7 % 3, -7 % 3, 2.5, 1/4)  // expect: 7 1 2 2.5 0.25
+let name = "โลก"
+print("สวัสดี {name}! {1 + 1} {"ซ้อน {name.len()}"}") // expect: สวัสดี โลก! 2 ซ้อน 3
+print('raw {x}', "esc \{x} \u{1F30A}") // expect: raw {x} esc {x} 🌊
+let a = [1, 2, 3]
+a.push(4)
+a[0] += 10
+print(a, a[-1], len(a)) // expect: [11, 2, 3, 4] 4 4
+let m = {x: 1, "y z": 2, [1 + 1]: 3, name}
+m.x += 5
+print(m, m.missing, m[2]) // expect: {x: 6, y z: 2, 2: 3, name: "โลก"} null 3
+print(null ?? 5, false or 3, 0 and 2, not true, 1 < 2 ? "a" : "b") // expect: 5 3 2 false a
+print(3 in [1, 2, 3], "x" in m, "b" in "abc", 0xff & 15, 1 << 8) // expect: true true true 15 256
+fn fib(n) { if n < 2 { return n }
+  return fib(n - 1) + fib(n - 2) }
+print(fib(20)) // expect: 6765
+fn counter() { let c = 0
+  return fn() { c += 1
+    return c } }
+let c1 = counter()
+c1()
+c1()
+print(c1()) // expect: 3
+let fs2 = []
+for i in 0..3 { fs2.push(fn() => i * 10) }
+print(fs2.map(fn(f) => f())) // expect: [0, 10, 20]
+fn opt(a, b = a * 2, c = 9) => [a, b, c]
+print(opt(1), opt(1, 5), opt(1, null, 3)) // expect: [1, 2, 9] [1, 5, 9] [1, 2, 3]
+for k, v in {a: 1, b: 2} { print(k, v) }
+// expect: a 1
+// expect: b 2
+for i, ch in ["ก", "ข"] { print(i, ch) }
+// expect: 0 ก
+// expect: 1 ข
+for ch in "กขa" { print(ch) }
+// expect: ก
+// expect: ข
+// expect: a
+let i = 0
+while true { i += 1
+  if i == 2 { continue }
+  if i > 4 { break }
+  print(i) }
+// expect: 1
+// expect: 3
+// expect: 4
