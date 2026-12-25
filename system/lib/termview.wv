@@ -1,0 +1,105 @@
+// A terminal inside a window, used by the Terminal app and by the code editor.
+use core
+let size = 13.5
+let special = {up: "A", down: "B", right: "C", left: "D", home: "H", end: "F"}
+let tilde = {insert: "2", delete: "3", pageup: "5", pagedown: "6", f5: "15", f6: "17", f7: "18", f8: "19", f9: "20", f10: "21", f11: "23", f12: "24"}
+let fkeys = {f1: "P", f2: "Q", f3: "R", f4: "S"}
+let ctrl_keys = {"[": 27, "\\": 28, "]": 29, "6": 30, "/": 31, "-": 31}
+type Terminal {
+  fn init(win, arg, top = 40) {   // top: height of the title above it; the rest of the window's width is used
+    self.win = win
+    self.top = top
+    self.live = true
+    self.cw = gfx.measure("MMMMMMMMMM", size, 1400) / 10
+    self.ch = 19
+    self.fit(win.w, win.h - top)
+    let shell = sys.env("SHELL") ?? "", cmd = [fs.exists(shell) ? shell : "/bin/sh", "-l"], cwd = core.home
+    if type_of(arg) == "string" and fs.exists(arg) { cwd = arg }
+    if type_of(arg) == "map" { cmd = arg.cmd
+      cwd = arg.cwd ?? core.home }
+    self.wait = type_of(arg) == "map"
+    self.term = sys.terminal(self.cols, self.rows, cmd, cwd)
+    self.ended = false
+  }
+  fn fit(w, h) { self.cols = max(4, floor((w - 20) / self.cw))
+    self.rows = max(2, floor((h - 12) / self.ch)) }
+  fn tick(now) {
+    if self.ended { return false }
+    let ch = self.term.update(), i = null
+    if ch { i = self.term.info()
+      if i.title != "" and !self.quiet { self.win.set_title(i.title) }
+      if !i.alive { self.ended = true
+        if !self.wait { if self.on_end { self.on_end() } else { self.win.close() } } } }
+    return ch
+  }
+  fn closing() { self.term.close() }
+  fn copy() { let t = self.term.selected()
+    if t { core.clipboard.text = t } }
+  fn paste() { if core.clipboard.text != "" { let t = core.clipboard.text.replace("\n", "\r")
+      self.term.send(self.term.info().bracket ? "\e[200~" + t.replace("\e", "") + "\e[201~" : t) } }
+  fn menus() => [{title: core.tr("แก้ไข", "Edit"), items: [{label: core.tr("คัดลอก", "Copy"), key: "Ctrl Shift C", action: fn() { self.copy() }}, {label: core.tr("วาง", "Paste"), key: "Ctrl Shift V", action: fn() { self.paste() }}]}]
+  fn key(e) {
+    let k = e.key, t = self.term, out = null
+    if e.cmd or (e.ctrl and e.shift) { match k { "c" => { self.copy()
+          return true }
+        "v" => { self.paste()
+          return true } }
+      return false }
+    if e.shift and (k == "pageup" or k == "pagedown") { t.scroll(k == "pageup" ? self.rows - 1 : 1 - self.rows)
+      return true }
+    let m = 1 + (e.shift ? 1 : 0) + (e.alt ? 2 : 0) + (e.ctrl ? 4 : 0)   // xterm modifier number
+    if special.has(k) { out = m > 1 ? "\e[1;{m}" + special[k] : (t.info().appkeys ? "\eO" : "\e[") + special[k] }
+    else if tilde.has(k) { out = "\e[" + tilde[k] + (m > 1 ? ";{m}~" : "~") }
+    else if fkeys.has(k) { out = m > 1 ? "\e[1;{m}" + fkeys[k] : "\eO" + fkeys[k] }
+    else { match k {
+        "enter" => out = "\r"
+        "backspace" => out = (e.alt ? "\e" : "") + (e.ctrl ? "\u{8}" : "\u{7f}")
+        "tab" => out = e.shift ? "\e[Z" : "\t"
+        "esc" => out = "\e"
+        else => {
+          if e.ctrl and k.len() == 1 { let c = ord(k)
+            if c >= 97 and c <= 122 { out = chr(c - 96) } else if ctrl_keys.has(k) { out = chr(ctrl_keys[k]) }
+            if out and e.alt { out = "\e" + out } }
+          else if e.text != "" { out = (e.alt ? "\e" : "") + e.text }
+        } } }
+    if out == null { return false }
+    t.send(out)
+    return true
+  }
+  fn draw(u, x0 = 0, y0 = 40, w = null, h = null) {
+    w = w ?? u.w - x0
+    h = h ?? u.h - y0
+    let g = u.g, e = u.ev, mx0 = u.mx - x0, my0 = u.my - y0, over = u.inside(x0, y0, w, h)
+    g.fill(x0, y0, w, h, 0x14171d)
+    let c0 = self.cols, r0 = self.rows
+    self.fit(w, h)
+    if c0 != self.cols or r0 != self.rows { self.term.resize(self.cols, self.rows) }
+    if e and !over and u.active != "sel" and u.active != "mouse" { e = null }
+    let cx = floor((mx0 - 10) / self.cw + 0.5), cy = floor((my0 - 6) / self.ch)
+    if over { u.cursor = "text" }
+    let mx = floor((mx0 - 10) / self.cw), info = self.term.info()
+    // Programs like htop, vim and tmux can take the mouse; Shift gives it back to the terminal
+    if e and info.mouse > 0 and !e.shift and u.active != "sel" and !(e.type == "down" and e.button == 1) { match e.type {
+        "scroll" => { self.term.mouse(0, e.dy < 0 ? 64 : 65, mx, cy, false)
+          e.used = true }
+        "down" => { e.used = true
+          u.active = "mouse"
+          self.term.mouse(0, 0, mx, cy, true) }
+        "up" => { self.term.mouse(1, 0, mx, cy, false) }
+        "move" => { if self.at != "{mx},{cy}" { self.term.mouse(2, 0, mx, cy, u.active == "mouse") } } }
+      self.at = "{mx},{cy}"
+      if e.type == "scroll" or e.type == "down" or e.type == "move" { e = null } }
+    if e { match e.type {
+        "scroll" => { if !self.term.scroll(-e.dy * 3) { let q = info.appkeys ? "\eO" : "\e["
+            for i in 0..3 { self.term.send(q + (e.dy < 0 ? "A" : "B")) } }
+          e.used = true }
+        "down" => { if e { e.used = true
+            if e.button == 1 { self.win.menu(u.mx, u.my, self.menus()[0].items) } else { u.active = "sel"
+              self.term.select(cx, cy, 1) } } }
+        "move" => { if u.active == "sel" { self.term.select(cx, cy, 0) } } } }
+    g.clip(x0, y0, w, h)
+    g.term(self.term, x0 + 10, y0 + 6, self.cw, self.ch, size, 0xd8dee9, u.focused and self.idle != true, 0x5fe3a1, 0x5a5aa9ff)
+    if self.ended { g.text(x0 + 10, y0 + h - 14, core.tr("— โปรแกรมจบแล้ว ปิดหน้าต่างได้ —", "— finished, you can close this window —"), 12, 0x8a93a3) }
+    g.unclip()
+  }
+}
