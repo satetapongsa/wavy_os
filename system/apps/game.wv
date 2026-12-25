@@ -1,0 +1,88 @@
+use core
+let app = {id: "game", name: "เกม 2048", name_en: "2048", w: 420, h: 540, fixed: true, single: true}
+let tr = core.tr, FILE = core.home + "/.config/2048.json"
+let tint = {[2]: 0xf3ead9, [4]: 0xf0dfbe, [8]: 0xf8b878, [16]: 0xf79a5c, [32]: 0xf57d56, [64]: 0xf25d36, [128]: 0xf0d06a, [256]: 0xeec84e, [512]: 0xebbf33, [1024]: 0x39b98a, [2048]: 0x1f9bd8}
+type Game {
+  fn init(win) { self.win = win
+    let s = json.parse(fs.read(FILE) ?? "") ?? {}
+    self.best = num(s.best ?? 0) ?? 0
+    self.live = true
+    self.new_game() }
+  fn new_game() { self.b = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    self.score = 0
+    self.over = false
+    self.slides = []
+    self.t0 = 0
+    self.pop = {}
+    self.add()
+    self.add() }
+  fn add() { let free = []
+    for i, v in self.b { if v == 0 { free.push(i) } }
+    if free.len() > 0 { let i = free[math.random(free.len())]
+      self.b[i] = math.random() < 0.9 ? 2 : 4
+      self.pop[i] = true } }
+  fn line(dir, n) { let l = []   // cell numbers from the wall outwards
+    for i in 0..4 { l.push({left: n * 4 + i, right: n * 4 + 3 - i, up: i * 4 + n, down: (3 - i) * 4 + n}[dir]) }
+    return l }
+  fn move(dir) {
+    if self.over { return null }
+    let nb = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], slides = [], moved = false
+    self.pop = {}
+    for n in 0..4 { let l = self.line(dir, n), at = 0, merged = false
+      for i in l { let v = self.b[i]
+        if v == 0 { continue }
+        if at > 0 and nb[l[at - 1]] == v and !merged { nb[l[at - 1]] = v * 2
+          self.score += v * 2
+          self.pop[l[at - 1]] = true
+          merged = true
+          slides.push([i, l[at - 1], v])
+          moved = true }
+        else { nb[l[at]] = v
+          slides.push([i, l[at], v])
+          if i != l[at] { moved = true }
+          at += 1
+          merged = false } } }
+    if !moved { return null }
+    self.b = nb
+    self.slides = slides
+    self.t0 = time.now()
+    self.add()
+    if self.score > self.best { self.best = self.score }
+    self.over = !self.can_move()
+    if self.over { fs.write(FILE, json.str({best: self.best})) }
+  }
+  fn can_move() { for i, v in self.b { if v == 0 or (i % 4 < 3 and self.b[i + 1] == v) or (i < 12 and self.b[i + 4] == v) { return true } }
+    return false }
+  fn closing() { fs.write(FILE, json.str({best: self.best})) }
+  fn tick(now) => now - self.t0 < 260
+  fn key(e) { if ["left", "right", "up", "down"].has(e.key) { self.move(e.key)
+      return true }
+    return false }
+  fn draw(u) {
+    let g = u.g, w = u.w, t = clamp((time.now() - self.t0) / 100, 0, 1), k = core.smooth(t), p = clamp((time.now() - self.t0 - 90) / 140, 0, 1)
+    g.fill(0, 0, w, u.h, 0xfaf6ee)
+    g.text(24, 66, "2048", 38, 0x6f6456, 700)
+    for i, q in [[tr("คะแนน", "Score"), self.score], [tr("สูงสุด", "Best"), self.best]] { let x = w - 200 + i * 92
+      g.rect(x, 44, 84, 46, 9, 0xe6dccb)
+      g.text(x + 42, 56, q[0], 11, 0x8d8171, 600, 1)
+      g.text(x + 42, 75, q[1], 17, 0x5c5347, 700, 1) }
+    if u.button(w - 108, 100, 84, 28, tr("เริ่มใหม่", "New Game")) { self.new_game() }
+    g.text(24, 114, tr("ใช้ปุ่มลูกศรเลื่อนตัวเลขมารวมกัน", "Use the arrow keys to join the numbers"), 12.5, 0x8d8171)
+    let x0 = 24, y0 = 142, s = 87, gap = 8
+    g.rect(x0 - 4, y0 - 4, 380, 380, 12, 0xd8ccb8)
+    for i in 0..16 { g.rect(x0 + 2 + (i % 4) * (s + gap - 1), y0 + 2 + floor(i / 4) * (s + gap - 1), s, s, 9, 0xe9dfcf) }
+    fn tile(x, y, v, z) { let sz = s * z, d = (s - sz) / 2, n = str(v).len(), fs2 = n < 3 ? 36 : n == 3 ? 30 : 24
+      g.rect(x + d, y + d, sz, sz, 9 * z, tint[v] ?? 0x4a35c9)
+      g.text(x + s / 2, y + s / 2, v, fs2 * z, v < 8 ? 0x6f6456 : 0xffffff, 700, 1) }
+    fn px(i) => x0 + 2 + (i % 4) * (s + gap - 1)
+    fn py(i) => y0 + 2 + floor(i / 4) * (s + gap - 1)
+    if t < 1 { for m in self.slides { tile(px(m[0]) + (px(m[1]) - px(m[0])) * k, py(m[0]) + (py(m[1]) - py(m[0])) * k, m[2], 1) } }
+    else { for i, v in self.b { if v > 0 { let z = 1
+          if self.pop.has(i) and p < 1 { z = v <= 4 and p < 0.6 ? 0.4 + p : 1 + math.sin(p * math.pi) * 0.1 }
+          tile(px(i), py(i), v, z) } } }
+    if self.over { g.rect(x0 - 4, y0 - 4, 380, 380, 12, 0xc8faf6ee)
+      g.text(w / 2, y0 + 165, tr("จบเกม", "Game over"), 34, 0x6f6456, 700, 1)
+      g.text(w / 2, y0 + 205, tr("ได้ {self.score} คะแนน", "{self.score} points"), 16, 0x8d8171, 500, 1) }
+  }
+}
+fn start(win, arg) => Game(win)
