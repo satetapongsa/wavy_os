@@ -114,7 +114,7 @@
             <NAT/>
           </Adapter>
         </Network>
-        <AudioAdapter controller="HDA" useDefault="true" enabled="true" enabledOut="true"/>
+        <AudioAdapter codec="AD1980" controller="AC97" driver="Default" useDefault="true" enabled="true" enabledOut="true"/>
         <Clipboard mode="Bidirectional"/>
         <StorageControllers>
           <StorageController name="SATA" type="AHCI" PortCount="2" useHostIOCache="true" Bootable="true" IDE0MasterEmulationPort="0" IDE0SlaveEmulationPort="1" IDE1MasterEmulationPort="2" IDE1SlaveEmulationPort="3">
