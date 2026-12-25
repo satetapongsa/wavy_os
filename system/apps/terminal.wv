@@ -1,0 +1,86 @@
+use core
+let app = {id: "terminal", name: "เทอร์มินัล", name_en: "Terminal", w: 720, h: 440, min_w: 320, min_h: 180, raw_keys: true}
+let size = 13.5
+let special = {up: "A", down: "B", right: "C", left: "D", home: "H", end: "F"}
+type Terminal {
+  fn init(win, arg) {
+    self.win = win
+    self.live = true
+    self.cw = gfx.measure("MMMMMMMMMM", size, 1400) / 10
+    self.ch = 19
+    self.fit(win.w, win.h)
+    let cmd = ["/bin/sh", "-l"], cwd = core.home
+    if type_of(arg) == "string" and fs.exists(arg) { cwd = arg }
+    if type_of(arg) == "map" { cmd = arg.cmd
+      cwd = arg.cwd ?? core.home }
+    self.wait = type_of(arg) == "map"
+    self.term = sys.terminal(self.cols, self.rows, cmd, cwd)
+    self.ended = false
+  }
+  fn fit(w, h) { self.cols = max(4, floor((w - 20) / self.cw))
+    self.rows = max(2, floor((h - 52) / self.ch)) }
+  fn tick(now) {
+    if self.ended { return false }
+    let ch = self.term.update(), i = null
+    if ch { i = self.term.info()
+      if i.title != "" { self.win.set_title(i.title) }
+      if !i.alive { self.ended = true
+        if !self.wait { self.win.close() } } }
+    return ch
+  }
+  fn closing() { self.term.close() }
+  fn copy() { let t = self.term.selected()
+    if t { core.clipboard.text = t } }
+  fn paste() { if core.clipboard.text != "" { let t = core.clipboard.text.replace("\n", "\r")
+      self.term.send(self.term.info().bracket ? "\e[200~" + t.replace("\e", "") + "\e[201~" : t) } }
+  fn menus() => [{title: core.tr("แก้ไข", "Edit"), items: [{label: core.tr("คัดลอก", "Copy"), key: "Ctrl Shift C", action: fn() { self.copy() }}, {label: core.tr("วาง", "Paste"), key: "Ctrl Shift V", action: fn() { self.paste() }}]}]
+  fn key(e) {
+    let k = e.key, t = self.term, out = null
+    if e.cmd or (e.ctrl and e.shift) { match k { "c" => { self.copy()
+          return true }
+        "v" => { self.paste()
+          return true } }
+      return false }
+    if e.shift and (k == "pageup" or k == "pagedown") { t.scroll(k == "pageup" ? self.rows - 1 : 1 - self.rows)
+      return true }
+    if special.has(k) { out = e.ctrl ? "\e[1;5" + special[k] : (t.info().appkeys ? "\eO" : "\e[") + special[k] }
+    else { match k {
+        "enter" => out = "\r"
+        "backspace" => out = "\u{7f}"
+        "tab" => out = e.shift ? "\e[Z" : "\t"
+        "esc" => out = "\e"
+        "delete" => out = "\e[3~"
+        "insert" => out = "\e[2~"
+        "pageup" => out = "\e[5~"
+        "pagedown" => out = "\e[6~"
+        else => {
+          if e.ctrl and k.len() == 1 { let c = ord(k)
+            if c >= 97 and c <= 122 { out = chr(c - 96) } else if k == "[" { out = "\e" } else if k == "\\" { out = chr(28) } }
+          else if e.text != "" { out = (e.alt ? "\e" : "") + e.text }
+        } } }
+    if out == null { return false }
+    t.send(out)
+    return true
+  }
+  fn draw(u) {
+    let g = u.g, bg = 0x14171d, e = u.ev
+    g.fill(0, 0, u.w, u.h, bg)
+    g.fill(0, 0, u.w, 40, 0x1e222a)
+    g.text(u.w / 2, 20, gfx.fit(self.win.title, u.w - 190, 13, 600), 13, u.focused ? 0xd8dee9 : 0x767d8a, 600, 1)
+    let c0 = self.cols, r0 = self.rows
+    self.fit(u.w, u.h)
+    if c0 != self.cols or r0 != self.rows { self.term.resize(self.cols, self.rows) }
+    let cx = floor((u.mx - 10) / self.cw + 0.5), cy = floor((u.my - 46) / self.ch)
+    if u.inside(0, 40, u.w, u.h - 40) { u.cursor = "text" }
+    if e { match e.type {
+        "scroll" => { if !self.term.scroll(-e.dy * 3) { for i in 0..3 { self.term.send(e.dy < 0 ? "\eOA" : "\eOB") } }
+          e.used = true }
+        "down" => { if u.my >= 40 { e.used = true
+            if e.button == 1 { self.win.menu(u.mx, u.my, self.menus()[0].items) } else { u.active = "sel"
+              self.term.select(cx, cy, 1) } } }
+        "move" => { if u.active == "sel" { self.term.select(cx, cy, 0) } } } }
+    g.term(self.term, 10, 46, self.cw, self.ch, size, 0xd8dee9, u.focused, 0x5fe3a1, 0x5a5aa9ff)
+    if self.ended { g.text(10, u.h - 14, core.tr("— โปรแกรมจบแล้ว ปิดหน้าต่างได้ —", "— finished, you can close this window —"), 12, 0x8a93a3) }
+  }
+}
+fn start(win, arg) => Terminal(win, arg)
