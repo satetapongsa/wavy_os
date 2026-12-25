@@ -33,3 +33,4 @@ pref("browser.toolbars.bookmarks.visibility", "never");
 pref("extensions.autoDisableScopes", 0);
 pref("extensions.startupScanScopes", 15);
 pref("media.cubeb.backend", "alsa");
+pref("browser.startup.couldRestoreSession.count", -1);

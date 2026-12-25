@@ -21,12 +21,13 @@
 #include <sys/prctl.h>
 #include <sys/random.h>
 #include <sys/stat.h>
+#include <dirent.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 
 static Display *dpy; static Window root, me; static Damage damage; static XserverRegion region; static int W, H, damage_ev, fixes_ev;
-static char dir[] = "/tmp/wavy-x-XXXXXX", auth[64], screen_file[64]; static pid_t server, child; static char **prog;
+static char dir[40], auth[64], screen_file[64]; static pid_t server, child; static char **prog;
 static double now(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec + t.tv_nsec / 1e9; }
 // ---- pointer shapes: the desktop draws the pointer itself, so programs get a cursor theme whose pictures are
 // one line high and as wide as the number of the shape
@@ -40,6 +41,13 @@ static void theme(bool make) {
   if (!make) { snprintf(p, sizeof p, "%s/default/cursors", dir); rmdir(p); snprintf(p, sizeof p, "%s/default", dir); rmdir(p); } else { setenv("XCURSOR_PATH", dir, 1); setenv("XCURSOR_THEME", "default", 1); setenv("XCURSOR_SIZE", "24", 1); }
 }
 static void cleanup(void) { theme(false); if (server > 0) kill(server, SIGTERM); if (auth[0]) unlink(auth); if (screen_file[0]) unlink(screen_file); rmdir(dir); }
+static void sweep(void) { // folders left by a run that was stopped without warning: only our own, and only the files named here
+  DIR *d = opendir("/tmp"); if (!d) return; struct dirent *e; struct stat st; char x[7]; int pid;
+  while ((e = readdir(d))) { if (strlen(e->d_name) > 30 || sscanf(e->d_name, "wavy-x-%d-%6s", &pid, x) != 2 || !kill(pid, 0) || errno != ESRCH) continue;
+    snprintf(dir, sizeof dir, "/tmp/%s", e->d_name); if (lstat(dir, &st) || !S_ISDIR(st.st_mode) || st.st_uid != getuid()) continue;
+    snprintf(auth, sizeof auth, "%s/auth", dir); snprintf(screen_file, sizeof screen_file, "%s/Xvfb_screen0", dir); cleanup(); auth[0] = screen_file[0] = 0; }
+  closedir(d);
+}
 static _Noreturn void quit(int code) { fflush(stdout); cleanup(); _exit(code); }
 static int on_error(Display *d, XErrorEvent *e) { (void)d; (void)e; return 0; } // windows may vanish at any time
 static int on_lost(Display *d) { (void)d; quit(1); }
@@ -108,7 +116,7 @@ static void run(char *const extra) { // the program itself, or once more with an
   pid_t p = fork(); if (p) { if (!extra) child = p; return; } prctl(PR_SET_PDEATHSIG, SIGKILL); int n = open("/dev/null", O_RDWR); dup2(n, 0); dup2(n, 1); dup2(n, 2); char *a[64]; int c = 0; for (; prog[c] && c < 60; c++) a[c] = prog[c]; if (extra) { a[c++] = "--new-tab"; a[c++] = extra; } a[c] = NULL; execvp(a[0], a); _exit(127);
 }
 static void begin(int mw, int mh) {
-  if (!mkdtemp(dir)) { perror(dir); exit(1); } snprintf(auth, sizeof auth, "%s/auth", dir); uint8_t c[16], rec[4 + 2 + 2 + 18 + 2 + 16] = {255, 255, 0, 0, 0, 0, 0, 18}; if (getrandom(c, 16, 0) != 16) exit(1);
+  sweep(); snprintf(dir, sizeof dir, "/tmp/wavy-x-%d-XXXXXX", (int)getpid()); if (!mkdtemp(dir)) { perror(dir); exit(1); } snprintf(auth, sizeof auth, "%s/auth", dir); uint8_t c[16], rec[4 + 2 + 2 + 18 + 2 + 16] = {255, 255, 0, 0, 0, 0, 0, 18}; if (getrandom(c, 16, 0) != 16) exit(1);
   memcpy(rec + 8, "MIT-MAGIC-COOKIE-1", 18); rec[27] = 16; memcpy(rec + 28, c, 16); int f = open(auth, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600); if (f < 0 || write(f, rec, 44) != 44) quit(1); close(f);
   theme(true); int p[2]; if (pipe(p)) quit(1); server = fork(); if (!server) { prctl(PR_SET_PDEATHSIG, SIGKILL); close(p[0]); int n = open("/dev/null", O_RDWR); dup2(n, 0); dup2(n, 1); dup2(n, 2); char num[12], size[40]; snprintf(num, sizeof num, "%d", p[1]); snprintf(size, sizeof size, "%dx%dx24", mw, mh);
     execlp("Xvfb", "Xvfb", "-displayfd", num, "-screen", "0", size, "-fbdir", dir, "-auth", auth, "-nolisten", "tcp", "-nolisten", "local", "-noreset", "-s", "0", "-dpi", "96", "-extension", "GLX", (char *)NULL); _exit(127); }
