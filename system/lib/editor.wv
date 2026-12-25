@@ -1,0 +1,270 @@
+// Multi-line text editor used by Notes and Studio.
+use core
+use ui
+
+let words = "let fn if else while for in return true false null and or not break continue type try catch throw use as match self super ให้ งาน ถ้า ไม่งั้น ขณะที่ วน ใน คืนค่า จริง เท็จ ว่าง และ หรือ ไม่ หยุด ข้าม แบบ ลอง ดักจับ โยน ใช้ เป็น เทียบ ตัวเอง ตัวแม่".split()
+let keywords = {}
+for w in words { keywords[w] = true }
+
+fn colors() => core.settings.dark ? {kw: 0xc792ea, str: 0xa5d6a0, num: 0xf7a56b, com: 0x6f7684, call: 0x6cb6ff, txt: 0xe4e6eb} : {kw: 0x9b2fbf, str: 0x2a8a3e, num: 0xc4560f, com: 0x8d939e, call: 0x1f6fd0, txt: 0x22242a}
+// split a line into [start, end, colour name]
+fn highlight(s) {
+  let out = [], ch = s.chars(), n = ch.len(), i = 0
+  fn word(c) => c == "_" or (c >= "a" and c <= "z") or (c >= "A" and c <= "Z") or (c >= "0" and c <= "9") or ord(c) >= 0x80
+  while i < n {
+    let c = ch[i], a = i
+    if c == "#" or (c == "/" and i + 1 < n and ch[i + 1] == "/") { out.push([a, n, "com"])
+      return out }
+    if c == "\"" or c == "'" { i += 1
+      while i < n and ch[i] != c { i += ch[i] == "\\" ? 2 : 1 }
+      i = min(n, i + 1)
+      out.push([a, i, "str"]) }
+    else if c >= "0" and c <= "9" { while i < n and (word(ch[i]) or ch[i] == ".") { i += 1 }
+      out.push([a, i, "num"]) }
+    else if word(c) { while i < n and word(ch[i]) { i += 1 }
+      let w = ch.slice(a, i).join()
+      out.push([a, i, keywords.has(w) ? "kw" : i < n and ch[i] == "(" ? "call" : "txt"]) }
+    else { while i < n and !word(ch[i]) and !"\"'#/".has(ch[i]) { i += 1 }
+      if i == a { i += 1 }
+      out.push([a, i, "txt"]) }
+  }
+  return out
+}
+
+type Editor {
+  fn init(text = "", opts = null) {
+    let o = opts ?? {}
+    self.size = o.size ?? 14
+    self.weight = o.mono ? 1400 : 400
+    self.wrap = o.wrap == true
+    self.numbers = o.numbers == true
+    self.syntax = o.syntax == true
+    self.lead = floor(self.size * 1.62)
+    self.scroll = {y: 0}
+    self.sx = 0
+    self.set_text(text)
+  }
+  fn set_text(t) {
+    self.lines = t.replace("\r", "").replace("\t", "  ").split("\n")
+    self.r = 0
+    self.c = 0
+    self.sel = null
+    self.goal = null
+    self.undo = []
+    self.redo = []
+    self.kind = ""
+    self.version = 0
+    self.laid = null
+    self.hl = {}
+    self.scroll.y = 0
+  }
+  fn text() => self.lines.join("\n")
+  fn range() {   // selection in order, or null
+    let s = self.sel
+    if s == null or (s[0] == self.r and s[1] == self.c) { return null }
+    if s[0] < self.r or (s[0] == self.r and s[1] < self.c) { return [s[0], s[1], self.r, self.c] }
+    return [self.r, self.c, s[0], s[1]]
+  }
+  fn selected() {
+    let q = self.range()
+    if !q { return "" }
+    if q[0] == q[2] { return self.lines[q[0]].sub(q[1], q[3]) }
+    let out = [self.lines[q[0]].sub(q[1])]
+    out.extend(self.lines.slice(q[0] + 1, q[2]))
+    out.push(self.lines[q[2]].sub(0, q[3]))
+    return out.join("\n")
+  }
+  fn snapshot(kind) {
+    if kind != self.kind or kind == "" { self.undo.push([self.lines.copy(), self.r, self.c])
+      if self.undo.len() > 200 { self.undo.remove_at(0) } }
+    self.kind = kind
+    self.redo.clear()
+    self.version += 1
+  }
+  fn swap(from, to) {
+    if from.len() == 0 { return null }
+    to.push([self.lines.copy(), self.r, self.c])
+    let s = from.pop()
+    self.lines = s[0]
+    self.r = s[1]
+    self.c = s[2]
+    self.sel = null
+    self.kind = ""
+    self.version += 1
+  }
+  fn erase() {
+    let q = self.range()
+    self.sel = null
+    if !q { return false }
+    self.lines[q[0]] = self.lines[q[0]].sub(0, q[1]) + self.lines[q[2]].sub(q[3])
+    for i in 0..(q[2] - q[0]) { self.lines.remove_at(q[0] + 1) }
+    self.r = q[0]
+    self.c = q[1]
+    return true
+  }
+  fn insert(t, kind = "") {
+    self.snapshot(kind)
+    self.erase()
+    let parts = t.replace("\r", "").replace("\t", "  ").split("\n"), line = self.lines[self.r], tail = line.sub(self.c)
+    self.lines[self.r] = line.sub(0, self.c) + parts[0]
+    if parts.len() == 1 { self.c += parts[0].len()
+      self.lines[self.r] += tail
+      return null }
+    for i in 1..parts.len() { self.lines.insert(self.r + i, parts[i]) }
+    self.r += parts.len() - 1
+    self.c = parts.last().len()
+    self.lines[self.r] += tail
+  }
+  // visual rows: [line, first char, end char, is last piece]
+  fn layout(width) {
+    let key = "{width}/{self.version}"
+    if self.laid == key { return self.rows }
+    self.laid = key
+    let rows = []
+    if !self.wrap { for i, l in self.lines { rows.push([i, 0, l.len(), true]) } }
+    else { for i, l in self.lines { let s = gfx.wrap(l, width, self.size, self.weight, true), n = s.len()
+        for k, a in s { rows.push([i, a, k + 1 < n ? s[k + 1] : l.len(), k + 1 == n]) } } }
+    self.rows = rows
+    return rows
+  }
+  fn row_of(r, c) { for i, q in self.rows { if q[0] == r and c >= q[1] and (c < q[2] or q[3]) { return i } }
+    return 0 }
+  fn xs(q) => gfx.xs(self.lines[q[0]].sub(q[1], q[2]), self.size, self.weight)
+  fn move(r, c, keep) {
+    if keep { if self.sel == null { self.sel = [self.r, self.c] } } else { self.sel = null }
+    self.r = clamp(r, 0, self.lines.len() - 1)
+    self.c = clamp(c, 0, self.lines[self.r].len())
+    self.kind = ""
+  }
+  fn vertical(d, keep) {
+    let i = self.row_of(self.r, self.c), x = self.goal ?? self.xs(self.rows[i])[self.c - self.rows[i][1]], j = i + d
+    if j < 0 { self.move(0, 0, keep) }
+    else if j >= self.rows.len() { self.move(self.lines.len() - 1, 1000000, keep) }
+    else { let q = self.rows[j]
+      self.move(q[0], q[1] + min(ui.nearest(self.xs(q), x), q[3] ? q[2] - q[1] : max(0, q[2] - q[1] - 1)), keep) }
+    self.goal = x
+  }
+  fn key(e) {   // returns true when handled
+    let mod = e.ctrl or e.cmd, line = self.lines[self.r], n = line.len(), k = e.key
+    if k != "up" and k != "down" and k != "pageup" and k != "pagedown" { self.goal = null }
+    match k {
+      "left" => { let q = e.shift ? null : self.range()
+        if q { self.move(q[0], q[1], false) } else if self.c == 0 { if self.r > 0 { self.move(self.r - 1, 1000000, e.shift) } } else { self.move(self.r, mod ? ui.word_left(line, self.c) : ui.prev_char(line, self.c), e.shift) } }
+      "right" => { let q = e.shift ? null : self.range()
+        if q { self.move(q[2], q[3], false) } else if self.c == n { if self.r + 1 < self.lines.len() { self.move(self.r + 1, 0, e.shift) } } else { self.move(self.r, mod ? ui.word_right(line, self.c) : ui.next_char(line, self.c), e.shift) } }
+      "up" => self.vertical(-1, e.shift)
+      "down" => self.vertical(1, e.shift)
+      "pageup" => self.vertical(-self.page, e.shift)
+      "pagedown" => self.vertical(self.page, e.shift)
+      "home" => { let ind = n - line.trim().len()
+        if mod { self.move(0, 0, e.shift) } else { let a = 0
+          while a < n and line[a] == " " { a += 1 }
+          self.move(self.r, self.c == a ? 0 : a, e.shift) } }
+      "end" => { if mod { self.move(self.lines.len() - 1, 1000000, e.shift) } else { self.move(self.r, n, e.shift) } }
+      "enter" => { let ind = 0
+        while ind < self.c and line[ind] == " " { ind += 1 }
+        if self.syntax and self.c > 0 and line[self.c - 1] == "\{" { ind += 2 }
+        self.insert("\n" + " ".repeat(ind)) }
+      "tab" => self.insert("  ")
+      "backspace" => { if self.range() { self.snapshot("")
+          self.erase() }
+        else if self.c > 0 { self.snapshot("del")
+          let a = mod ? ui.word_left(line, self.c) : self.c - 1
+          if !mod and self.syntax and self.c >= 2 and line.sub(0, self.c).trim() == "" { a = self.c - 2 }
+          self.lines[self.r] = line.sub(0, a) + line.sub(self.c)
+          self.c = a }
+        else if self.r > 0 { self.snapshot("")
+          self.c = self.lines[self.r - 1].len()
+          self.lines[self.r - 1] += line
+          self.lines.remove_at(self.r)
+          self.r -= 1 } }
+      "delete" => { if self.range() { self.snapshot("")
+          self.erase() }
+        else if self.c < n { self.snapshot("del")
+          self.lines[self.r] = line.sub(0, self.c) + line.sub(ui.next_char(line, self.c)) }
+        else if self.r + 1 < self.lines.len() { self.snapshot("")
+          self.lines[self.r] += self.lines[self.r + 1]
+          self.lines.remove_at(self.r + 1) } }
+      else => {
+        if mod { match k {
+            "a" => { self.sel = [0, 0]
+              self.r = self.lines.len() - 1
+              self.c = self.lines[self.r].len() }
+            "c" => { if self.range() { core.clipboard.text = self.selected() } }
+            "x" => { if self.range() { core.clipboard.text = self.selected()
+                self.snapshot("")
+                self.erase() } }
+            "v" => { if core.clipboard.text != "" { self.insert(core.clipboard.text) } }
+            "z" => { if e.shift { self.swap(self.redo, self.undo) } else { self.swap(self.undo, self.redo) } }
+            "y" => self.swap(self.redo, self.undo)
+            else => return false
+          } }
+        else if e.text != "" and !e.alt { self.insert(e.text, e.text == " " ? "" : "type") }
+        else { return false }
+      }
+    }
+    self.follow = true
+    return true
+  }
+  fn draw(u, x, y, w, h) {
+    let g = u.g, c = core.c, e = u.ev, gut = self.numbers ? 18 + str(self.lines.len()).len() * 9 : 0, L = self.lead
+    self.page = max(1, floor(h / L) - 1)
+    let rows = self.layout(w - gut - 26), over = u.inside(x, y, w - 12, h), focused = u.focus == self and u.focused
+    fn at(mx, my) { let i = clamp(floor((my - y - 8 + self.scroll.y) / L), 0, self.rows.len() - 1), q = self.rows[i], k = ui.nearest(self.xs(q), mx - x - gut - 12 + self.sx)
+      return [q[0], min(q[1] + k, q[3] ? q[2] : max(q[1], q[2] - 1))] }
+    if e and !e.used and e.type == "down" and e.button == 0 and over {
+      e.used = true
+      u.focus = self
+      u.active = self
+      let p = at(u.mx, u.my)
+      if u.clicks == 2 { let l = self.lines[p[0]]
+        self.r = p[0]
+        self.sel = [p[0], ui.word_left(l, p[1])]
+        self.c = max(p[1], ui.word_right(l, self.sel[1])) }
+      else if u.clicks == 3 { self.r = p[0]
+        self.sel = [p[0], 0]
+        self.c = self.lines[p[0]].len() }
+      else { self.move(p[0], p[1], e.shift)
+        if !e.shift { self.sel = [self.r, self.c] } }
+      self.goal = null
+    } else if u.active == self and e and e.type == "move" and u.clicks < 2 { let p = at(u.mx, u.my)
+      self.r = p[0]
+      self.c = p[1]
+      self.follow = true }
+    if e and e.type == "key" and !e.used and u.focus == self { if self.key(e) { e.used = true
+        rows = self.layout(w - gut - 26) } }
+    focused = u.focus == self and u.focused
+    if over { u.cursor = "text" }
+    let content = rows.len() * L + 16 + (self.syntax ? floor(h / 2) : 0), ci = self.row_of(self.r, self.c)
+    if self.follow { self.follow = false
+      let cy = ci * L + 8
+      if cy < self.scroll.y { self.scroll.y = max(0, cy - 8) }
+      if cy + L > self.scroll.y + h { self.scroll.y = cy + L - h + 8 }
+      if !self.wrap { let cx = self.xs(rows[ci])[self.c - rows[ci][1]], room = w - gut - 40
+        if cx - self.sx > room { self.sx = floor(cx - room + 60) }
+        if cx < self.sx { self.sx = max(0, floor(cx - 60)) } } }
+    u.scroll(self.scroll, x, y, w, h, content)
+    let sy = self.scroll.y, q = self.range(), pal = colors()
+    let first = max(0, floor((sy - 8) / L)), last = min(rows.len(), first + ceil(h / L) + 2)
+    for i in first..last {
+      let row = rows[i], ry = y + 8 + i * L - sy, l = self.lines[row[0]], part = l.sub(row[1], row[2]), tx = x + gut + 12 - self.sx, xs = null
+      if focused and i == ci and self.syntax and !q { g.fill(x, ry, w, L, core.settings.dark ? 0x10ffffff : 0x08000000) }
+      if q and row[0] >= q[0] and row[0] <= q[2] { xs = self.xs(row)
+        let n = row[2] - row[1], a = row[0] == q[0] ? clamp(q[1] - row[1], 0, n) : 0, b = row[0] == q[2] ? clamp(q[3] - row[1], 0, n) : n, more = row[0] < q[2] and row[3] ? 7 : 0
+        if b > a or more > 0 { g.fill(tx + xs[a], ry, xs[b] - xs[a] + more, L, gfx.alpha(c.accent, focused ? 0.3 : 0.15)) } }
+      if self.syntax and part.len() < 600 {
+        let hl = self.hl[l]
+        if !hl { if self.hl.len() > 2000 { self.hl = {} }
+          hl = highlight(l)
+          self.hl[l] = hl }
+        if hl.len() > 0 { xs = xs ?? self.xs(row)
+          for t in hl { if t[0] < part.len() { g.text(tx + xs[t[0]], ry + L / 2, l.sub(t[0], t[1]), self.size, pal[t[2]], self.weight) } } }
+      } else if part != "" { g.text(tx, ry + L / 2, part, self.size, c.text, self.weight) }
+      if gut > 0 { if self.sx > 0 { g.fill(x, ry, gut + 6, L, c.code) }
+        if row[1] == 0 { g.text(x + gut, ry + L / 2, row[0] + 1, self.size - 2, i == ci ? c.text2 : c.text3, 1400, 2) } }
+      if focused and i == ci { xs = xs ?? self.xs(row)
+        g.fill(tx + xs[clamp(self.c - row[1], 0, xs.len() - 1)] - 1, ry + 2, 2, L - 4, c.accent) }
+    }
+    u.end_scroll(self.scroll)
+  }
+}
