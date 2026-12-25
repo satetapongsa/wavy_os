@@ -4,6 +4,7 @@ use icons
 use wallpaper
 use ui as uilib
 use login
+use network
 
 let sys_dir = sys.env("WAVY_SYS") ?? "/system"
 let tr = core.tr
@@ -812,17 +813,68 @@ fn expose_at(x, y) { for s in expose.spots { let r = expose_rect(s)
     if x >= r[0] and y >= r[1] and x < r[0] + r[2] and y < r[1] + r[3] { return s.w } }
   return null }
 
+// ================================================================ sound
+let sound = {here: fs.exists("/dev/snd/controlC0"), job: null, late: false, shown: 0}
+fn send_volume() {   // one mixer program at a time; the last value wins
+  if !sound.here { return null }
+  if sound.job and !sound.job.done() { sound.late = true
+    return null }
+  let s = core.settings
+  sound.late = false
+  sound.job = sys.spawn(["amixer", "-q", "-M", "set", "Master", "{s.volume}%", s.muted or s.volume == 0 ? "mute" : "unmute"], core.home) }
+fn dmg_volume() { dmg(floor(SW / 2) - 130, SH - 190, 260, 80) }
+fn step_volume(d) { let s = core.settings
+  if d == 0 { s.muted = !s.muted } else { s.volume = clamp(round((s.volume + d) / 5) * 5, 0, 100)
+    s.muted = false }
+  send_volume()
+  core.save()
+  let mark = time.now()
+  sound.shown = mark
+  dmg_volume()
+  if center { draw_center()
+    dmg_center() }
+  after(1300, fn() { if sound.shown == mark { sound.shown = 0
+      dmg_volume() } }) }
+fn draw_volume(g) { let s = core.settings, c = core.c, x = floor(SW / 2) - 110, y = SH - 176, v = s.muted ? 0 : s.volume
+  g.shadow(x, y + 4, 220, 48, 16, 16, 0.25)
+  g.blur(x, y, 220, 48, 24, 16, c.glass)
+  icons.glyph(g, v == 0 ? "mute" : "volume", x + 14, y + 13, 22, c.text)
+  g.rect(x + 48, y + 21, 154, 6, 3, core.settings.dark ? 0x40ffffff : 0x28000000)
+  if v > 0 { g.rect(x + 48, y + 21, max(6, 154 * v / 100), 6, 3, c.accent) } }
+
+// ================================================================ text copied on the host computer
+let host_clip = {tool: sys_dir + "/bin/wavy-hostclip", job: null, buf: "", known: ""}
+if fs.exists(host_clip.tool) and fs.exists("/dev/vboxuser") { host_clip.job = sys.spawn([host_clip.tool], core.home) }
+fn share_clipboard() { let h = host_clip
+  if lock { return null }
+  h.buf += h.job.read()
+  while h.buf != "" { let k = h.buf.bfind("\n"), n = k < 0 ? null : num(h.buf.bsub(0, k).sub(5))
+    if k < 0 { break }
+    if n == null { h.buf = ""
+      break }
+    if h.buf.bytes() < k + n + 2 { break }
+    h.known = h.buf.bsub(k + 1, k + 1 + n)
+    core.clipboard.text = h.known
+    h.buf = h.buf.bsub(k + n + 2, h.buf.bytes()) }
+  if core.clipboard.text != h.known { h.known = core.clipboard.text
+    if h.known.bytes() < 60000 { h.job.write("p {h.known.bytes()}\n" + h.known) } }
+  if h.job.done() { h.job = null } }
+
 // ================================================================ control centre
 fn open_center() { close_popups()
-  center = {ui: uilib.UI(null), x: SW - 330, y: BAR + 8, w: 318, h: 306}
+  center = {ui: uilib.UI(null), x: SW - 330, y: BAR + 8, w: 318, h: sound.here ? 376 : 306}
   center.surf = gfx.surface(center.w, center.h)
   draw_center()
   dmg_center() }
 fn dmg_center() { dmg(center.x - 40, center.y - 30, center.w + 60, center.h + 90) }
-let net = {up: false, ip: ""}
+let net = {up: false, ip: "", cards: []}
 fn read_net() { let t = sys.net(), was = net.up
   net.up = t.up == true
   net.ip = str(t.ip ?? "")
+  net.cards = t.cards ?? []
+  if net.cards.find(fn(q) => q.wifi) != null { network.refresh(fn() { if center { draw_center()
+        dmg_center() } }, false) }
+  else { network.wifi.ssid = "" }
   if was != net.up and center { draw_center()
     dmg_center() } }
 fn draw_center(ev = null) {
@@ -842,15 +894,26 @@ fn draw_center(ev = null) {
     return used
   }
   let p = 12, w2 = 141
-  if chip(p, p, w2, "net", tr("เครือข่าย", "Network"), net.up ? net.ip : tr("ไม่ได้เชื่อมต่อ", "Not connected"), net.up) { after(1, fn() { close_popups()
+  let way = network.summary()
+  if chip(p, p, w2, way[0], way[1], way[2], net.up) { after(1, fn() { close_popups()
       launch("settings", "network") }) }
   if chip(p + w2 + 12, p, w2, dark ? "moon" : "sun", tr("โหมดมืด", "Dark Mode"), dark ? tr("เปิด", "On") : tr("ปิด", "Off"), dark) { after(1, fn() { core.settings.dark = !core.settings.dark
       apply() }) }
   if chip(p, p + 72, w2, "keyboard", tr("แป้นพิมพ์", "Keyboard"), screen.layout() == "th" ? "ไทย เกษมณี" : "English (US)", true) { after(1, toggle_layout) }
   if chip(p + w2 + 12, p + 72, w2, "apps", tr("หน้าต่าง", "Windows"), tr("แสดงทั้งหมด", "Show all"), false) { after(1, open_expose) }
-  g.rect(p, p + 144, m.w - 24, 76, 13, box)
-  g.text(p + 14, p + 162, tr("ขนาด Dock", "Dock Size"), 12.5, c.text, 600)
-  let v = (core.settings.dock_size - 36) / 44, nv = u.slider(p + 18, p + 180, m.w - 60, v, "dock")
+  if sound.here { let s = core.settings
+    g.rect(p, p + 144, m.w - 24, 60, 13, box)
+    if u.icon_button(p + 10, p + 158, 32, s.muted or s.volume == 0 ? "mute" : "volume") { s.muted = !s.muted
+      send_volume() }
+    let at = u.slider(p + 52, p + 162, m.w - 96, s.volume / 100, "volume")
+    if round(at * 100) != s.volume { s.volume = round(at * 100)
+      s.muted = false
+      send_volume() }
+  }
+  let q = sound.here ? 82 : 12
+  g.rect(p, q + 144, m.w - 24, 76, 13, box)
+  g.text(p + 14, q + 162, tr("ขนาด Dock", "Dock Size"), 12.5, c.text, 600)
+  let v = (core.settings.dock_size - 36) / 44, nv = u.slider(p + 18, q + 180, m.w - 60, v, "dock")
   if nv != v { core.settings.dock_size = round(36 + nv * 44)
     dmg_dock()
     dock_layout()
@@ -858,10 +921,10 @@ fn draw_center(ev = null) {
   if ev and ev.type == "up" { core.save() }
   let half = 0
   for i, a in core.accents { let x = p + 24 + i * 35
-    if u.hit(x - 14, p + 238, 28, 28) { after(1, fn() { core.settings.accent = i
+    if u.hit(x - 14, q + 238, 28, 28) { after(1, fn() { core.settings.accent = i
         apply() }) }
-    g.circle(x, p + 252, 11, a)
-    if core.settings.accent == i { g.circle(x, p + 252, 4, 0xffffff) } }
+    g.circle(x, q + 252, 11, a)
+    if core.settings.accent == i { g.circle(x, q + 252, 4, 0xffffff) } }
   u.finish()
 }
 fn draw_center_panel(g) { let m = center
@@ -992,6 +1055,7 @@ fn paint(r) {
   if lock { return lock.draw(g, SW, SH, lock.wall, null) }
   if pad and pad.a >= 1 { draw_pad(g)
     draw_toasts(g)
+    if sound.shown > 0 { draw_volume(g) }
     return null }
   let top = front(), from = 0, i = wins.len() - 1
   if !expose { while i >= 0 {   // skip everything hidden behind an opaque window
@@ -1010,6 +1074,7 @@ fn paint(r) {
   if pad { draw_pad(g) }
   if switcher { draw_switch(g) }
   draw_toasts(g)
+  if sound.shown > 0 { draw_volume(g) }
   if menu { draw_menu(g) }
   if dialog { let p = dialog_pos(), a = dialog.a, s = 0.95 + 0.05 * a
     g.fill(0, 0, SW, SH, gfx.alpha(0x000000, max(0.01, 0.26 * a)))
@@ -1280,6 +1345,7 @@ fn on_key(e) {
   if k == "l" and e.cmd and !e.ctrl { if account.secret { lock_screen("password") }
     return null }
   if k == "print" { return screenshot() }
+  if k == "volumeup" or k == "volumedown" or k == "mute" { return step_volume(k == "mute" ? 0 : k == "volumeup" ? 5 : -5) }
   if menu { if k == "esc" { close_menu() }
     else if k == "down" or k == "up" { let n = menu.items.len(), i = menu.hot
       for q in 0..n { i = (i + (k == "down" ? 1 : n - 1) + (i < 0 and k == "up" ? 1 : 0)) % n
@@ -1401,6 +1467,8 @@ fn loop() {
     for w in wins.copy() { if !w.dead and w.view and w.view.tick {
         if w.view.live or (w.view.interval and now >= w.next_tick) { w.next_tick = now + (w.view.interval ?? 0)
           if protect(w, fn() => w.view.tick(now)) == true { w.dirty = true } } } }
+    if host_clip.job { share_clipboard() }
+    if sound.late { send_volume() }
     if now - slow > 1000 { slow = now
       let d = core.local_date(), t = core.clock_text(d)
       if !clock_shown.ends(t) { if lock { clock_shown = t
@@ -1429,6 +1497,7 @@ SH = size.h
 let greet = sys.env("WAVY_GREET") ?? "", fresh = !fs.exists(core.home + "/.config/welcomed")
 first_run()
 load_apps()
+send_volume()
 on_resize()
 read_account()
 if greet == "password" { lock_screen("password") }

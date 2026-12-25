@@ -1,0 +1,11 @@
+#!/sbin/openrc-run
+# Devices the desktop user works with, and the first loudness (the desktop then sets the saved one).
+description="Desktop devices"
+depend() { after mdev hwdrivers modules; }
+start() {
+	[ -c /dev/vboxuser ] && chgrp wavy /dev/vboxuser && chmod 660 /dev/vboxuser
+	[ -d /dev/snd ] && chgrp audio /dev/snd/* 2>/dev/null && chmod 660 /dev/snd/* 2>/dev/null
+	[ -c /dev/snd/controlC0 ] && for c in Master PCM Speaker Headphone Front; do amixer -q -M set "$c" 70% unmute 2>/dev/null; done
+	mkdir -p -m 1777 /tmp/.X11-unix; chmod 1777 /tmp/.X11-unix
+	return 0
+}

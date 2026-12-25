@@ -6,7 +6,7 @@ let conf_file = conf_dir + "/wavy.json"
 
 let settings = {
   lang: "th", dark: false, accent: 0, wallpaper: 0, dock_size: 52, magnify: true, clock24: true,
-  timezone: 7, layout: "us", mode: "", picture: "", name: "Wavy", autolock: 0, match_theme: true,
+  timezone: 7, layout: "us", mode: "", picture: "", name: "Wavy", autolock: 0, match_theme: true, volume: 70, muted: false,
 }
 fn load() {
   let saved = json.parse(fs.read(conf_file) ?? "") ?? {}
@@ -16,6 +16,7 @@ fn load() {
   settings.accent = clamp(floor(settings.accent), 0, accents.len() - 1)
   settings.dock_size = clamp(settings.dock_size, 36, 80)
   settings.timezone = clamp(settings.timezone, -12, 14)
+  settings.volume = clamp(settings.volume, 0, 100)
   settings.autolock = clamp(settings.autolock, 0, 120)
 }
 fn save() {
