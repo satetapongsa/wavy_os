@@ -1,0 +1,133 @@
+use core
+use icons
+use ui as uilib
+use editor
+let app = {id: "studio", name: "สตูดิโอ", name_en: "Studio", w: 880, h: 560, min_w: 520, min_h: 320}
+let tr = core.tr
+let hello = "// โปรแกรมแรกของคุณ กดปุ่ม ▶ หรือ Ctrl+R เพื่อรัน\nlet ชื่อ = \"โลก\"\n\nงาน ทักทาย(ใคร) \{\n  คืนค่า \"สวัสดี \{ใคร}!\"\n}\n\nวน i ใน 1..4 \{\n  print(i, ทักทาย(ชื่อ))\n}\n"
+let hello_app = "// แอปมีหน้าต่างของคุณเอง: บันทึกไว้ในโฟลเดอร์ Apps แล้วกดรัน\nlet app = \{name: \"แอปของฉัน\", w: 360, h: 260}\n\nfn start(win, arg) \{\n  let count = 0\n  return \{\n    draw: fn(ui) \{\n      let top = ui.titlebar(win.title)\n      ui.g.fill(0, top, ui.w, ui.h - top, 0xffffff)\n      ui.text(ui.w / 2, 110, \"กดแล้ว \{count} ครั้ง\", 22, 0x222222, 600, 1)\n      if ui.button(ui.w / 2 - 60, 160, 120, 34, \"กดฉัน\", \"primary\") \{ count += 1 }\n    }\n  }\n}\n"
+type Studio {
+  fn init(win, path) {
+    self.win = win
+    self.path = null
+    self.saved = 0
+    self.out = ""
+    self.job = null
+    self.panel = false
+    self.live = true
+    self.oscroll = {y: 0}
+    self.ed = null
+    if path { self.load(path) } else { self.fresh(hello) }
+  }
+  fn fresh(t) { self.path = null
+    self.make(t, true)
+    self.win.set_title(tr("ไม่มีชื่อ.wv", "untitled.wv")) }
+  fn make(t, code) { self.ed = editor.Editor(t, {mono: true, numbers: true, syntax: code, size: 13.5})
+    self.saved = 0
+    self.win.ui.focus = self.ed }
+  fn load(p) {
+    let t = fs.read(p)
+    if t == null { core.hooks.notify(tr("เปิดไม่ได้", "Cannot open"), fs.error(), "studio")
+      return self.fresh("") }
+    self.make(t, ["wv", "json", "sh", "js", "c", "h", "py"].has(core.ext(p)))
+    self.path = p
+    self.win.set_title(core.base_name(p))
+  }
+  fn open(p) { self.guard_changes(fn() { self.load(p) }) }
+  fn dirty() => self.ed.version != self.saved
+  fn save(done = null) {
+    if !self.path { return self.save_as(done) }
+    if !fs.write(self.path, self.ed.text()) { return core.hooks.notify(tr("บันทึกไม่ได้", "Could not save"), fs.error(), "studio") }
+    self.saved = self.ed.version
+    self.win.redraw()
+    if self.path.starts(core.home + "/Apps/") { core.hooks.scan_user_apps() }
+    if done { done() }
+  }
+  fn save_as(done = null) {
+    let is_app = self.ed.text().has("fn start("), dir = is_app ? "Apps" : "Documents"
+    self.win.ask(tr("บันทึกเป็น", "Save As"), tr("เก็บไว้ในโฟลเดอร์ {dir}", "Saved in your {dir} folder"), [tr("ยกเลิก", "Cancel"), tr("บันทึก", "Save")], fn(i, t) {
+      if i != 1 { return null }
+      let n = t.trim().replace("/", "-")
+      if n == "" { return null }
+      if core.ext(n) == "" { n += ".wv" }
+      self.path = core.home + "/{dir}/" + core.free_name(core.home + "/" + dir, n)
+      self.win.set_title(core.base_name(self.path))
+      self.save(done)
+    }, self.path ? core.base_name(self.path) : is_app ? "myapp.wv" : "program.wv")
+  }
+  fn guard_changes(next) {
+    if !self.dirty() { return next() }
+    self.win.ask(tr("บันทึกการแก้ไขก่อนหรือไม่", "Save your changes first?"), self.win.title, [tr("ยกเลิก", "Cancel"), tr("ไม่บันทึก", "Don't Save"), tr("บันทึก", "Save")], fn(i, t) {
+      if i == 1 { self.saved = self.ed.version
+        next() } else if i == 2 { self.save(next) } })
+  }
+  fn can_close() { if !self.dirty() { return true }
+    self.guard_changes(fn() { self.win.close() })
+    return false }
+  fn closing() { if self.job { self.job.kill() } }
+  fn run() {
+    if self.job { return self.stop() }
+    let t = self.ed.text()
+    if t.has("fn start(") and t.has("let app") {
+      return self.save(fn() { let id = null
+        core.hooks.scan_user_apps()
+        for k, a in core.hooks.registry { if a.path == self.path { id = k } }
+        if id { core.hooks.launch(id) } else { self.panel = true
+          let r = guard(1000, fn() => eval(self.ed.text(), core.base_name(self.path)))
+          self.out = r.ok ? tr("แอปต้องบันทึกในโฟลเดอร์ Apps จึงจะรันได้", "Save the app in your Apps folder to run it") : r.error } }) }
+    let tmp = core.home + "/.config/run.wv"
+    if !fs.write(tmp, t) { return core.hooks.notify(tr("รันไม่ได้", "Cannot run"), fs.error(), "studio") }
+    self.panel = true
+    self.out = ""
+    self.oscroll.y = 0
+    self.t0 = time.now()
+    self.job = sys.spawn([sys.env("WAVY_BIN") ?? "/system/bin/wavy", tmp], core.home)
+    self.job.close()
+  }
+  fn stop() { self.job.kill() }
+  fn tick(now) {
+    if !self.job { return false }
+    let t = self.job.read(), changed = t != ""
+    if changed { self.out += t.replace(core.home + "/.config/", "")
+      if self.out.bytes() > 200000 { self.out = self.out.bsub(self.out.bytes() - 150000) }
+      self.oscroll.y = 1000000 }
+    if self.job.done() { self.out += "\n— " + (self.job.code() == 0 ? tr("เสร็จใน {round(now - self.t0)} มิลลิวินาที", "finished in {round(now - self.t0)} ms") : tr("จบด้วยข้อผิดพลาด", "ended with an error")) + " —"
+      self.job = null
+      changed = true
+      self.oscroll.y = 1000000 }
+    return changed
+  }
+  fn menus() => [
+    {title: tr("ไฟล์", "File"), items: [{label: tr("โปรแกรมใหม่", "New Program"), action: fn() { self.guard_changes(fn() { self.fresh(hello) }) }}, {label: tr("แอปใหม่แบบมีหน้าต่าง", "New Window App"), action: fn() { self.guard_changes(fn() { self.fresh(hello_app) }) }}, {sep: true}, {label: tr("บันทึก", "Save"), key: "Ctrl S", action: fn() { self.save() }}, {label: tr("บันทึกเป็น…", "Save As…"), action: fn() { self.save_as() }}]},
+    {title: tr("แก้ไข", "Edit"), items: [{label: tr("เลิกทำ", "Undo"), key: "Ctrl Z", action: fn() { self.ed.swap(self.ed.undo, self.ed.redo) }}, {label: tr("ทำซ้ำ", "Redo"), key: "Ctrl Y", action: fn() { self.ed.swap(self.ed.redo, self.ed.undo) }}]},
+    {title: tr("รัน", "Run"), items: [{label: self.job ? tr("หยุด", "Stop") : tr("รันโปรแกรม", "Run Program"), key: "Ctrl R", action: fn() { self.run() }}, {label: tr("คู่มือภาษา Wavy", "Wavy Language Guide"), action: fn() { core.hooks.open_path(core.home + "/Documents/คู่มือภาษา Wavy.md") }}]}]
+  fn key(e) { let mod = e.ctrl or e.cmd
+    if mod and e.key == "s" { self.save()
+      return true }
+    if (mod and e.key == "r") or e.key == "f5" { self.run()
+      return true }
+    return false }
+  fn draw(u) {
+    let g = u.g, c = core.c, w = u.w, h = u.h
+    u.titlebar(self.win.title + (self.dirty() ? tr("  — แก้ไขแล้ว", "  — edited") : ""), 44)
+    if u.icon_button(w - 42, 8, 28, self.job ? "stop" : "play", true, self.job ? c.red : c.green) { self.run() }
+    if u.icon_button(w - 74, 8, 28, "save", self.dirty()) { self.save() }
+    let ph = self.panel ? floor(max(120, h * 0.3)) : 0, eh = h - 44 - ph
+    g.fill(0, 44, w, eh, c.code)
+    self.ed.draw(u, 0, 44, w, eh)
+    if self.panel {
+      let y = h - ph
+      g.fill(0, y, w, ph, core.settings.dark ? 0x141519 : 0xf3f4f7)
+      g.fill(0, y, w, 1, c.line)
+      u.text(14, y + 15, tr("ผลลัพธ์", "Output"), 11.5, c.text2, 600)
+      if u.icon_button(w - 30, y + 3, 24, "close") { self.panel = false }
+      let lines = []
+      for l in self.out.split("\n") { lines.extend(gfx.wrap(l, w - 40, 13, 1400)) }
+      u.scroll(self.oscroll, 0, y + 28, w, ph - 30, lines.len() * 20 + 8)
+      for i, l in lines { let ly = y + 40 + i * 20 - self.oscroll.y
+        if ly > y and ly < h + 20 { g.text(14, ly, l, 13, l.starts("ผิดพลาด") ? c.red : l.starts("—") ? c.text3 : c.text, 1400) } }
+      u.end_scroll(self.oscroll)
+    }
+  }
+}
+fn start(win, arg) => Studio(win, arg)
