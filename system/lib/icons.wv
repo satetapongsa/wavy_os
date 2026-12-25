@@ -29,6 +29,13 @@ let apps = {
     tile(g, x, y, s, 0xffffff, 0xf0f0ee)
     g.path("M4 36 C4 12 12 4 36 4 L64 4 C88 4 96 12 96 36 L96 34 L4 34 Z", x + 0.3 * k, y + 0.3 * k, k * 0.994, 0xffd84d, 0xf8bd1c)
     for i in 0..3 { g.stroke("M22 {48 + i * 13} L{i == 2 ? 56 : 78} {48 + i * 13}", x, y, k, 3.4, 0xb9bcc3) } },
+  browser: fn(g, x, y, s) { let k = s / 100
+    tile(g, x, y, s, 0x5b7cff, 0x2a2fb8)
+    g.path("O50 50 31", x, y, k, 0xffffff, 0xdfe8ff)
+    g.path("O50 50 27", x, y, k, 0x38c8ff, 0x3550e6)
+    g.stroke("M23 50 L77 50 M50 23 C36 38 36 62 50 77 M50 23 C64 38 64 62 50 77 M28 36 C42 43 58 43 72 36 M28 64 C42 57 58 57 72 64", x, y, k, 2.4, 0xb0ffffff)
+    g.path("M69 31 L55 55 L45 45 Z", x, y, k, 0xffb02e)
+    g.path("M31 69 L55 55 L45 45 Z", x, y, k, 0xffffff) },
   surf: fn(g, x, y, s) { let k = s / 100
     tile(g, x, y, s, 0x37e0d0, 0x0a6fd8)
     g.path("O50 50 30", x, y, k, 0x30ffffff)

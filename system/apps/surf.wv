@@ -2,7 +2,7 @@ use core
 use icons
 use html
 use ui as uilib
-let app = {id: "surf", name: "เว็บ", name_en: "Surf", w: 960, h: 600, min_w: 480, min_h: 320}
+let app = {id: "surf", name: "อ่านเว็บ", name_en: "Reader", w: 960, h: 600, min_w: 480, min_h: 320}
 let tr = core.tr
 let marks = [["วิกิพีเดียไทย", "https://th.m.wikipedia.org/wiki/หน้าหลัก", 0x4b5563], ["Wikipedia", "https://en.m.wikipedia.org/wiki/Main_Page", 0x0a7aff], ["Hacker News", "https://news.ycombinator.com", 0xf7821b], ["Linux Kernel", "https://www.kernel.org", 0x34b858], ["NPR Text", "https://text.npr.org", 0xf4503f], ["Example", "https://example.com", 0x8e5cf7]]
 let look = {h1: [26, 700, 20], h2: [21, 700, 18], h3: [17.5, 600, 14], h4: [15.5, 600, 12], h5: [15, 600, 10], h6: [15, 600, 10], p: [15, 400, 9], li: [15, 400, 5], pre: [13, 1400, 10]}

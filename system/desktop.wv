@@ -235,7 +235,7 @@ fn register(path, user) {
     registry[a.id] = a })
   return q.ok ? null : q.error
 }
-let builtin = ["files", "surf", "notes", "studio", "terminal", "calendar", "photos", "paint", "calc", "clock", "game", "monitor", "settings"]
+let builtin = ["files", "browser", "surf", "notes", "studio", "terminal", "calendar", "photos", "paint", "calc", "clock", "game", "monitor", "settings"]
 fn load_apps() {
   for n in builtin { register("{sys_dir}/apps/{n}.wv", false) }
   scan_user_apps()
@@ -288,7 +288,7 @@ fn open_path(path) {
   if st.dir { return new_window(registry.files, path) }
   let e = core.ext(path)
   if ["png", "jpg", "jpeg", "gif", "bmp"].has(e) { return launch("photos", path) }
-  if ["html", "htm"].has(e) { return launch("surf", "file://" + path) }
+  if ["html", "htm"].has(e) { return launch("browser", "file://" + path) }
   if e == "wv" and core.dir_name(path) == core.home + "/Apps" { scan_user_apps()
     for id, a in registry { if a.path == path { return launch(id) } } }
   if st.size > 2000000 { return notify(tr("ไฟล์ใหญ่เกินไป", "File is too large"), core.base_name(path), "files") }
@@ -569,7 +569,7 @@ fn toggle_layout() {
 }
 
 // ================================================================ dock
-let pinned = ["files", "launchpad", "surf", "notes", "studio", "terminal", "calendar", "photos", "settings"]
+let pinned = ["files", "launchpad", "browser", "notes", "studio", "terminal", "calendar", "photos", "settings"]
 fn dock_ids() {
   let l = pinned.copy()
   for w in wins { if !w.dead and !l.has(w.app.id) { l.push(w.app.id) } }
@@ -1342,7 +1342,10 @@ fn on_resize() {
   desk_scan()
   dmg_all()
 }
-core.hooks.merge({account, ask, read_account, launch, notify, open_path, open_dialog, apply, move_to_trash, empty_trash, scan_user_apps, desk_scan, check_trash, set_mode: fn(w, h) { if screen.set_mode(w, h) { core.settings.mode = "{w}x{h}"
+// part of a window changed: the app has already drawn it on the window's surface
+fn patch(w, x, y, pw, ph) { if !w.min and !lock { dmg(w.x + x, w.y + y, pw, ph) } }
+fn drag_window(w) { mouse.grab = {kind: "move", w, dx: mouse.x - w.x, dy: mouse.y - w.y, sx: mouse.x, sy: mouse.y, snap: null} }
+core.hooks.merge({patch, drag_window, zoom_window: fn(w) { zoom(w) }, account, ask, read_account, launch, notify, open_path, open_dialog, apply, move_to_trash, empty_trash, scan_user_apps, desk_scan, check_trash, set_mode: fn(w, h) { if screen.set_mode(w, h) { core.settings.mode = "{w}x{h}"
       core.save()
       on_resize()
       return true }
@@ -1382,7 +1385,9 @@ fn loop() {
         "up" => on_up(e)
         "scroll" => on_scroll(e)
         "key" => on_key(e)
-        "keyup" => { if switcher and (e.key == "alt" or e.key == "cmd") { switch_done() } }
+        "keyup" => { if switcher and (e.key == "alt" or e.key == "cmd") { switch_done() }
+          let w = front()
+          if w and w.view.keyup { protect(w, fn() => w.view.keyup(e)) } }
         "resize" => on_resize()
         "shot" => shots.push(e.path)
         "quit" => { show_times(times)

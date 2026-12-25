@@ -11,16 +11,21 @@ apk --root $R --initdb --no-cache add \
 	util-linux util-linux-misc procps-ng psmisc lsof strace e2fsprogs e2fsprogs-extra dosfstools sfdisk partx rsync \
 	curl wget git openssh-client-default iproute2 iputils bind-tools nftables iptables \
 	nano vim htop tmux mandoc python3 gcompat libstdc++ \
-	virtualbox-guest-additions virtualbox-guest-additions-openrc virtualbox-guest-additions-x11 ncurses-terminfo-base ncurses kbd kmod
+	virtualbox-guest-additions virtualbox-guest-additions-openrc virtualbox-guest-additions-x11 ncurses-terminfo-base ncurses kbd kmod \
+	firefox xvfb libxtst libxdamage libxfixes font-noto-thai font-inter font-jetbrains-mono font-noto-emoji font-wqy-zenhei font-noto-arabic font-noto-hebrew font-noto-devanagari
 cp -r /src/rootfs/. $R/
 chmod 755 $R/etc/init.d/wavy-grow $R/etc/acpi/PWRF/00000080
 chmod 440 $R/etc/sudoers.d/wavy
 chmod 644 $R/etc/fstab $R/etc/inittab
+# the Thai language pack of the browser comes from Mozilla, in the version that Alpine ships; without it the menus are English
+mkdir -p $R/usr/lib/firefox/distribution/extensions; pack=$R/usr/lib/firefox/distribution/extensions/langpack-th@firefox.mozilla.org.xpi
+wget -q -O $pack "https://releases.mozilla.org/pub/firefox/releases/$(sed -n 's/^Version=//p' $R/usr/lib/firefox/application.ini | head -1)/linux-x86_64/xpi/th.xpi" || { echo "warning: no Thai language pack" >&2; rm -f $pack; }
+find $R/usr/lib/firefox/browser/defaults $R/usr/lib/firefox/distribution -type f -exec chmod 644 {} +
 # the desktop itself
 mkdir -p $R/system/bin $R/system/fonts
 cp -r /src/system/. $R/system/
 cp "/src/docs/คู่มือภาษา Wavy.md" $R/system/welcome/
-cp /out/wavy /out/wavy-session /pictures/wavy-wallpaper $R/system/bin/
+cp /out/wavy-xhost /out/wavy /out/wavy-session /pictures/wavy-wallpaper $R/system/bin/
 rm -rf $R/system/wallpapers && cp -r /pictures/wallpapers $R/system/
 cp -L /usr/share/fonts/inter/InterVariable.ttf /usr/share/fonts/noto/NotoSansThai-Regular.ttf /usr/share/fonts/noto/NotoSansThai-Medium.ttf /usr/share/fonts/noto/NotoSansThai-SemiBold.ttf /usr/share/fonts/noto/NotoSansThai-Bold.ttf /usr/share/fonts/jetbrains-mono/JetBrainsMono-Regular.ttf /usr/share/fonts/jetbrains-mono/JetBrainsMono-Bold.ttf $R/system/fonts/
 chown -R 0:0 $R/system

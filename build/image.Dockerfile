@@ -8,6 +8,11 @@ FROM tools AS runtime
 COPY runtime /src/runtime
 RUN make -s -C /src/runtime -j"$(nproc)" OUT=/tmp/b LDMODE=-static-pie LIBS=-lstdc++ all && mkdir /out && cp /tmp/b/wavy /tmp/b/wavy-session /out/ && strip /out/*
 
+FROM alpine:3.25 AS xhost
+RUN apk add --no-cache gcc musl-dev libx11-dev libxtst-dev libxdamage-dev libxfixes-dev
+COPY xhost /src/xhost
+RUN mkdir /out && gcc -O2 -Wall -D_GNU_SOURCE -fstack-protector-strong -fPIE -pie -Wl,-z,relro,-z,now -s -o /out/wavy-xhost /src/xhost/xhost.c -lX11 -lXtst -lXdamage -lXfixes
+
 # the pictures are drawn by code during the build, and the program goes into the system too
 FROM tools AS pictures
 COPY tools /src/tools
@@ -26,6 +31,7 @@ COPY build/rootfs.sh /src/build/rootfs.sh
 COPY rootfs /src/rootfs
 COPY --from=runtime /out /out
 COPY --from=pictures /out /pictures
+COPY --from=xhost /out/wavy-xhost /out/wavy-xhost
 COPY --from=check /passed /passed
 COPY docs /src/docs
 COPY system /src/system

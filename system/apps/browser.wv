@@ -1,0 +1,138 @@
+// The web browser: Firefox drawn inside a Wavy window. wavy-xhost (xhost/xhost.c) runs it on a private screen;
+// this app shows that screen and passes the mouse, the keys and the clipboard on.
+use core
+use icons
+let app = {id: "browser", name: "เว็บเบราว์เซอร์", name_en: "Web Browser", w: 1080, h: 720, min_w: 520, min_h: 340, single: true, raw_keys: true}
+let tr = core.tr
+let HOST = "/system/bin/wavy-xhost", PROFILE = core.home + "/.mozilla/wavy"
+let leaving = []   // browsers that are still saving their session after their window closed
+let chrome_css = "/* room for the window buttons of Wavy OS */
+#TabsToolbar \{ padding-inline-end: 82px !important; }
+#TabsToolbar .titlebar-spacer \{ width: 12px !important; }
+.titlebar-buttonbox-container \{ display: none !important; }
+"
+type Browser {
+  fn init(win, url) {
+    self.win = win
+    self.live = true
+    self.own_new = true
+    self.wants_move = true
+    self.job = null
+    self.pic = null
+    self.shown = false     // the first window is on the private screen
+    self.buf = ""
+    self.error = ""
+    self.url = url
+    self.size = [0, 0]
+    self.clip = null       // the clipboard text both sides know
+    self.at = [-1, -1]
+    self.was = false
+    self.shape = "arrow"
+    self.begin()
+  }
+  fn begin() {
+    leaving = leaving.filter(fn(j) => !j.done())
+    if leaving.len() > 0 { return null }   // one browser at a time may use the profile; tick() tries again
+    if !fs.exists(HOST) or !fs.exists("/usr/bin/firefox") { self.error = tr("ไม่พบตัวเบราว์เซอร์ในระบบนี้", "The browser is not installed on this system")
+      return null }
+    let d = PROFILE + "/chrome", path = core.home
+    for p in [".mozilla", "wavy", "chrome"] { path = core.join(path, p)
+      if !fs.exists(path) { fs.mkdir(path) } }
+    fs.write(d + "/userChrome.css", chrome_css)
+    let first = ""   // a calm new-tab page to begin with; the user may switch these on again
+    if !fs.exists(PROFILE + "/prefs.js") { for k in ["showWeather", "widgets.system.enabled", "widgets.enabled", "widgets.system.crossword.enabled", "widgets.system.pictureOfTheDay.enabled", "widgets.system.clocks.enabled", "feeds.section.topstories", "feeds.system.topstories"] { first += "user_pref(\"browser.newtabpage.activity-stream.{k}\", false);\n" } }
+    // the look and the language follow the system every time
+    fs.write(PROFILE + "/user.js", "user_pref(\"ui.systemUsesDarkTheme\", {core.settings.dark ? 1 : 0});\nuser_pref(\"intl.locale.requested\", \"{core.settings.lang == "th" ? "th" : "en-US"}\");\n" + first)
+    let z = screen.size(), w = max(520, self.win.w), h = max(340, self.win.h), cmd = [HOST, str(w), str(h), str(max(w, z.w)), str(max(h, z.h)), "/usr/bin/firefox", "--profile", PROFILE]
+    if self.url { cmd.push(self.url) }
+    self.size = [w, h]
+    self.job = sys.spawn(cmd, core.home)
+  }
+  fn open(arg) { if type_of(arg) == "string" and self.pic { self.say("open " + arg) } }
+  fn say(line) { if self.job { self.job.write(line + "\n") } }
+  fn tick(now) {
+    if !self.job { if self.error == "" { self.begin() }
+      return true }
+    let u = self.win.ui, all = false
+    if u.focused != self.was { self.was = u.focused
+      self.say(u.focused ? "focus" : "leave") }
+    if u.focused and self.pic and core.clipboard.text != self.clip { self.clip = core.clipboard.text
+      if self.clip != "" and self.clip.bytes() < 100000 { self.say("p {self.clip.bytes()}\n" + self.clip) } }
+    self.buf += self.job.read()
+    while true { let k = self.buf.bfind("\n")
+      if k < 0 { break }
+      let line = self.buf.bsub(0, k), rest = self.buf.bsub(k + 1, self.buf.bytes())
+      if line.starts("clip ") { let n = num(line.sub(5))
+        if rest.bytes() < n + 1 { break }
+        self.clip = rest.bsub(0, n)
+        core.clipboard.text = self.clip
+        rest = rest.bsub(n + 1, rest.bytes()) }
+      self.buf = rest
+      let p = line.split(" ")
+      match p[0] {
+        "d" => self.paint(num(p[1]), num(p[2]), num(p[3]), num(p[4]))
+        "ready" => { self.pic = gfx.shared(line.sub(6))
+          if !self.pic { self.error = tr("เปิดจอของเบราว์เซอร์ไม่ได้", "Could not open the browser's screen") }
+          all = true }
+        "title" => { self.win.set_title(line.sub(6))
+          if !self.shown { self.shown = true
+            all = true } }
+        "cur" => self.shape = p[1] == "default" ? "arrow" : p[1]
+        "move" => { u.active = null
+          core.hooks.drag_window(self.win) }
+        "zoom" => core.hooks.zoom_window(self.win)
+        "error" => { self.error = line.sub(6)
+          all = true }
+      } }
+    if self.job.done() { self.job = null
+      self.pic = null
+      if self.error == "" { self.win.close() }
+      return true }
+    return all or !self.shown
+  }
+  fn paint(x, y, w, h) {   // only what changed is copied
+    if !self.pic { return null }
+    if !self.shown { return null }
+    let g = self.win.surf
+    if x + w > self.win.w - 76 and y < 34 { self.win.dirty = true }   // the window buttons are drawn on top
+    g.noclip()
+    g.blit(self.pic, x, y, w, h, x, y)
+    core.hooks.patch(self.win, x, y, w, h)
+  }
+  fn send_key(how, e) { let t = e.text ?? ""
+    self.say("k {how} {e.key == " " ? "space" : e.key} {t.len() == 1 ? ord(t) : 0} {(e.shift ? 1 : 0) + (e.ctrl ? 2 : 0) + (e.alt ? 4 : 0)}") }
+  fn key(e) {
+    if !self.pic or e.key == "print" { return false }
+    self.send_key(e.repeat ? 2 : 1, e)
+    return false }
+  fn keyup(e) { if self.pic { self.send_key(0, e) } }
+  fn closing() { if self.job { self.job.close()
+      leaving.push(self.job)
+      self.job = null } }
+  fn draw(u) {
+    let g = u.g, c = core.c, w = u.w, h = u.h, e = u.ev
+    if self.pic and self.shown {
+      if w != self.size[0] or h != self.size[1] { self.size = [w, h]
+        self.say("s {w} {h}")
+        self.say("all") }
+      g.fill(0, 0, w, h, core.settings.dark ? 0x1c1b22 : 0xf0f0f4)
+      g.blit(self.pic, 0, 0, w, h, 0, 0)
+      u.cursor = self.shape
+      if e and !e.used { let x = floor(clamp(u.mx, 0, w - 1)), y = floor(clamp(u.my, 0, h - 1))
+        if e.type == "move" or e.type == "down" or e.type == "up" { if x != self.at[0] or y != self.at[1] { self.at = [x, y]
+            self.say("m {x} {y}") } }
+        if e.type == "down" or e.type == "up" { self.say("b {e.button} {e.type == "down" ? 1 : 0}") }
+        if e.type == "scroll" { self.say("w {e.dy}") }
+        e.used = true }
+      return null }
+    g.fill(0, 0, w, h, c.bg)
+    u.titlebar(core.hooks.app_name(app))
+    icons.apps.browser(g, w / 2 - 44, h / 2 - 90, 88)
+    if self.error != "" { g.text(w / 2, h / 2 + 30, self.error, 14, c.text2, 400, 1) }
+    else { g.text(w / 2, h / 2 + 30, tr("กำลังเปิดเบราว์เซอร์…", "Opening the browser…"), 14, c.text2, 400, 1)
+      let t = time.now() / 900 % 1
+      g.rect(w / 2 - 70, h / 2 + 54, 140, 4, 2, c.press)
+      g.rect(w / 2 - 70 + 100 * (0.5 - 0.5 * math.cos(t * 2 * math.pi)), h / 2 + 54, 40, 4, 2, c.accent) }
+  }
+}
+fn start(win, arg) => Browser(win, type_of(arg) == "string" ? arg : null)
