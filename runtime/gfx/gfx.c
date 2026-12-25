@@ -2,6 +2,10 @@
 #include <emmintrin.h>
 #include "gfx.h"
 #include <ctype.h>
+#include <fcntl.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <unistd.h>
 #include <math.h>
 #define STB_IMAGE_IMPLEMENTATION
 #define STBI_ONLY_PNG
@@ -305,6 +309,23 @@ FN(g_noclip) { SURF; s->nstack = 0; s->clip = (Rect){0, 0, s->w, s->h}; return V
 FN(g_get) { SURF; INT(0, x); INT(1, y); return V_NUM(x >= 0 && y >= 0 && x < s->w && y < s->h ? s->px[(size_t)y * s->w + x] : 0); }
 FN(g_resize) { SURF; INT(0, w); INT(1, h); if (s->borrowed) return wv_error("cannot resize the screen surface"); Surface *n = surface_new(w, h); int cw = MINI(n->w, s->w); for (int y = 0; y < MINI(n->h, s->h); y++) memcpy(n->px + (size_t)y * n->w, s->px + (size_t)y * s->w, cw * 4); int ow = s->w, oh = s->h; free(s->px); s->px = n->px; s->w = n->w; s->h = n->h; n->w = ow; n->h = oh; s->nstack = 0; s->clip = (Rect){0, 0, s->w, s->h}; n->borrowed = true; surface_free(n); return V_NULL; }
 FN(g_save) { SURF; STR(0, p); uint8_t *b = malloc((size_t)s->w * s->h * 3); if (!b) return V_FALSE; for (size_t i = 0; i < (size_t)s->w * s->h; i++) { b[3 * i] = s->px[i] >> 16; b[3 * i + 1] = s->px[i] >> 8; b[3 * i + 2] = s->px[i]; } int ok = stbi_write_png(p->s, s->w, s->h, 3, b, s->w * 3); free(b); return V_BOOL(ok); }
+// ---- the picture of an X server: a file in XWD format (big-endian header) that the server draws into
+typedef struct { uint8_t *map; size_t size, off; int w, h, stride; } Shared;
+static void shared_free(void *p) { Shared *s = p; munmap(s->map, s->size); free(s); }
+static HandleKind K_SHARED = {.name = "shared picture", .free = shared_free};
+static uint32_t be32(const uint8_t *p) { return (uint32_t)p[0] << 24 | p[1] << 16 | p[2] << 8 | p[3]; }
+FN(x_shared) {
+  STR(0, p); int f = open(p->s, O_RDONLY | O_CLOEXEC | O_NOFOLLOW); struct stat st; if (f < 0) return V_NULL; if (fstat(f, &st) || !S_ISREG(st.st_mode) || st.st_size < 100) { close(f); return V_NULL; } size_t size = (size_t)st.st_size; uint8_t *m = mmap(NULL, size, PROT_READ, MAP_SHARED, f, 0); close(f); if (m == MAP_FAILED) return V_NULL;
+  uint32_t head = be32(m), w = be32(m + 16), h = be32(m + 20), bpp = be32(m + 44), stride = be32(m + 48), colors = be32(m + 76); uint64_t off = (uint64_t)head + (uint64_t)colors * 12;
+  if (be32(m + 4) != 7 || bpp != 32 || !w || !h || w > 8192 || h > 8192 || stride < w * 4 || stride > 65536 || off & 3 || off + (uint64_t)stride * h > size) { munmap(m, size); return V_NULL; }
+  Shared *s = malloc(sizeof *s); if (!s) abort(); *s = (Shared){m, size, (size_t)off, (int)w, (int)h, (int)stride}; return wv_handle(&K_SHARED, s);
+}
+FN(g_blit) { // blit(shared, sx, sy, w, h, x, y): copy without blending
+  SURF; Shared *q = wv_unhandle(args[0], &K_SHARED); if (!q) return wv_error("blit: first argument must come from gfx.shared"); INT(1, sx); INT(2, sy); INT(3, w); INT(4, h); INT(5, x); INT(6, y);
+  int64_t x0 = MAXI(x, s->clip.x0), y0 = MAXI(y, s->clip.y0), x1 = MINI((int64_t)x + w, s->clip.x1), y1 = MINI((int64_t)y + h, s->clip.y1), dx = (int64_t)sx - x, dy = (int64_t)sy - y; if (x0 + dx < 0) x0 = -dx; if (y0 + dy < 0) y0 = -dy; if (x1 + dx > q->w) x1 = q->w - dx; if (y1 + dy > q->h) y1 = q->h - dy; if (x1 <= x0) return V_NULL;
+  for (int64_t r = y0; r < y1; r++) { const uint32_t *a = (const uint32_t *)(q->map + q->off + (size_t)(r + dy) * q->stride) + x0 + dx; uint32_t *d = s->px + (size_t)r * s->w + x0; for (int64_t i = 0; i < x1 - x0; i++) d[i] = a[i] | 0xff000000u; }
+  return V_NULL;
+}
 FN(x_surface) { INT(0, w); INT(1, h); return wv_handle(&K_SURFACE, surface_new(w, h)); }
 FN(x_load) {
   STR(0, p); size_t n; char *b = wv_readfile(p->s, &n, 48 << 20); if (!b) return V_NULL; int w, h, c; uint8_t *d = stbi_load_from_memory((uint8_t *)b, (int)n, &w, &h, &c, 4); free(b); if (!d) return V_NULL;
@@ -315,7 +336,7 @@ FN(x_mix) { NUM(0, a); NUM(1, b); NUM(2, t); uint32_t x = (uint32_t)(int64_t)a, 
 void gfx_open(void) {
 #define M(n, f, a, b) wv_method(&K_SURFACE, n, f, a, b)
   M("w", g_w, 0, 0); M("h", g_h, 0, 0); M("clear", g_clear, 0, 0); M("fill", g_fill, 5, 5); M("rect", g_rect, 6, 6); M("grad", g_grad, 7, 8); M("border", g_border, 7, 7); M("circle", g_circle, 4, 4); M("line", g_line, 6, 6); M("path", g_path, 5, 6); M("stroke", g_stroke, 6, 6);
-  M("image", g_image, 3, 7); M("genie", g_genie, 9, 9); M("blur", g_blur, 7, 7); M("shadow", g_shadow, 7, 8); M("clip", g_clip, 4, 4); M("unclip", g_unclip, 0, 0); M("noclip", g_noclip, 0, 0); M("get", g_get, 2, 2); M("resize", g_resize, 2, 2); M("save", g_save, 1, 1);
-  ObjMap *m = wv_module("gfx"); wv_def(m, "surface", x_surface, 2, 2); wv_def(m, "load", x_load, 1, 1); wv_def(m, "alpha", x_alpha, 2, 2); wv_def(m, "mix", x_mix, 3, 3);
+  M("image", g_image, 3, 7); M("blit", g_blit, 7, 7); M("genie", g_genie, 9, 9); M("blur", g_blur, 7, 7); M("shadow", g_shadow, 7, 8); M("clip", g_clip, 4, 4); M("unclip", g_unclip, 0, 0); M("noclip", g_noclip, 0, 0); M("get", g_get, 2, 2); M("resize", g_resize, 2, 2); M("save", g_save, 1, 1);
+  ObjMap *m = wv_module("gfx"); wv_def(m, "surface", x_surface, 2, 2); wv_def(m, "load", x_load, 1, 1); wv_def(m, "shared", x_shared, 1, 1); wv_def(m, "alpha", x_alpha, 2, 2); wv_def(m, "mix", x_mix, 3, 3);
   text_open();
 }

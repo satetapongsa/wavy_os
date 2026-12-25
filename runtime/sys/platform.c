@@ -181,7 +181,7 @@ static void hcommand(char *l) {
   else if (!strcmp(l, "down")) button(0, 1); else if (!strcmp(l, "up")) button(0, 0);
   else if (sscanf(l, "scroll %lf", &x) == 1) wheel += x;
   else if (sscanf(l, "wait %lf", &x) == 1) hwait = wv_now() + x / 1000;
-  else if (!strncmp(l, "type ", 5)) { ObjMap *m; uint32_t c; for (char *p = l + 5; *p; p += n) { n = utf8_decode(p, (int)strlen(p), &c); flushmove(); m = event("key"); mods(m); char t[8] = {0}; memcpy(t, p, n); wv_set(m, "key", wv_cstr(c == ' ' ? "space" : t)); wv_set(m, "text", wv_cstr(t)); wv_set(m, "repeat", V_FALSE); } }
+  else if (!strncmp(l, "type ", 5)) { ObjMap *m; uint32_t c; for (char *p = l + 5; *p; p += n) { n = utf8_decode(p, (int)strlen(p), &c); flushmove(); m = event("key"); mods(m); char t[8] = {0}; memcpy(t, p, n); wv_set(m, "key", wv_cstr(c == ' ' ? "space" : t)); wv_set(m, "text", wv_cstr(t)); wv_set(m, "repeat", V_FALSE); m = event("keyup"); mods(m); wv_set(m, "key", wv_cstr(c == ' ' ? "space" : t)); } }
   else if (sscanf(l, "key %999s", a) == 1) { char *part = strtok(a, "+"); int codes[6], c = 0; while (part && c < 6) { codes[c++] = codeof(part); part = strtok(NULL, "+"); } for (int i = 0; i < c; i++) keyevent(codes[i], 1); for (int i = c - 1; i >= 0; i--) keyevent(codes[i], 0); }
   else if (sscanf(l, "press %999s", a) == 1) keyevent(codeof(a), 1); else if (sscanf(l, "release %999s", a) == 1) keyevent(codeof(a), 0);
   else if (sscanf(l, "size %lf %lf", &x, &y) == 2) { W = (int)x; H = (int)y; event("resize"); }

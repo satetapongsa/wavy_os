@@ -35,7 +35,7 @@ FN(p_spawn) { // spawn([program, args...], cwd?)
   const char *cwd = NULL; if (argc > 1 && !IS_NULL(args[1])) { STR(1, c); cwd = c->s; } char **a = argvof(args[0]); if (!a) return V_NULL; int o[2], in[2]; if (pipe2(o, O_CLOEXEC)) { free(a); return wv_error("pipe: %s", strerror(errno)); } if (pipe2(in, O_CLOEXEC)) { close(o[0]); close(o[1]); free(a); return wv_error("pipe: %s", strerror(errno)); }
   int pid = fork(); if (pid == 0) { setpgid(0, 0); childinit(cwd); prctl(PR_SET_PDEATHSIG, SIGKILL); dup2(in[0], 0); dup2(o[1], 1); dup2(o[1], 2); execvp(a[0], a); fprintf(stderr, "%s: %s\n", a[0], strerror(errno)); _exit(127); }
   free(a); close(o[1]); close(in[0]); if (pid < 0) { close(o[0]); close(in[1]); return wv_error("fork: %s", strerror(errno)); }
-  setpgid(pid, pid); fcntl(o[0], F_SETFL, O_NONBLOCK); Proc *p = calloc(1, sizeof *p); if (!p) abort(); p->pid = pid; p->fd = o[0]; p->in = in[1]; p->limit = 16 << 20; p->next = procs; procs = p; return wv_handle(&K_PROC, p);
+  setpgid(pid, pid); fcntl(o[0], F_SETFL, O_NONBLOCK); fcntl(in[1], F_SETFL, O_NONBLOCK); Proc *p = calloc(1, sizeof *p); if (!p) abort(); p->pid = pid; p->fd = o[0]; p->in = in[1]; p->limit = 16 << 20; p->next = procs; procs = p; return wv_handle(&K_PROC, p);
 }
 #define PROC Proc *p = ((ObjHandle *)AS_OBJ(args[-1]))->ptr
 static void pump(Proc *p) {
@@ -48,7 +48,9 @@ FN(p_read) { PROC; pump(p); Value v = V_OBJ(wv_str(p->buf ? p->buf : "", (int)p-
 FN(p_done) { PROC; pump(p); return V_BOOL(p->dead && p->fd < 0); }
 FN(p_code) { PROC; return p->dead ? V_NUM(p->code) : V_NULL; }
 FN(p_kill) { PROC; if (!p->dead) kill(-p->pid, SIGKILL); return V_NULL; }
-FN(p_write) { PROC; STR(0, s); if (p->in < 0) return V_FALSE; ssize_t r = write(p->in, s->s, s->len); return V_BOOL(r == s->len); }
+FN(p_write) { PROC; STR(0, s); if (p->in < 0) return V_FALSE; int at = 0; // a program that does not read may hold us up for a moment, not for ever
+  for (int i = 0; at < s->len; ) { ssize_t r = write(p->in, s->s + at, s->len - at); if (r > 0) { at += (int)r; continue; } if (errno == EINTR) continue; if (errno != EAGAIN || i++ == 10) break; struct pollfd f = {p->in, POLLOUT, 0}; poll(&f, 1, 20); }
+  return V_BOOL(at == s->len); }
 FN(p_close) { PROC; if (p->in >= 0) close(p->in); p->in = -1; return V_NULL; }
 
 // ---- terminals
