@@ -3,6 +3,5 @@
 ::sysinit:/bin/sh -c '/sbin/openrc sysinit; : > /dev/mdev.seq; /sbin/openrc boot' >/dev/null 2>&1
 ::once:/sbin/openrc default >/dev/null 2>&1
 ::respawn:/system/bin/wavy-session
-# After the services: keep trying until the disk is closed cleanly, programs may need a moment to end.
-# The screen driver is turned off last: a screen card that is still at work can write into the memory of the next start
-::shutdown:/bin/sh -c '/sbin/openrc shutdown; for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do mount -o remount,ro / && break; sleep 0.2; done; for d in /sys/bus/pci/drivers/vmwgfx/0000:*; do [ -e $d ] && echo ${d##*/} > /sys/bus/pci/drivers/vmwgfx/unbind; done' >/dev/null 2>&1
+# After the services: keep trying until the disk is closed cleanly, programs may need a moment to end
+::shutdown:/bin/sh -c '/sbin/openrc shutdown; for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do mount -o remount,ro / && break; sleep 0.2; done' >/dev/null 2>&1
