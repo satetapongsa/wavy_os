@@ -1,2 +1,2 @@
-# The desktop user looks after this machine. Remove NOPASSWD: after setting a password with `sudo passwd wavy`.
+# Written by the session: sudo asks for the password as soon as one is set.
 %wheel ALL=(ALL:ALL) NOPASSWD: ALL

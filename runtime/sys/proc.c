@@ -10,6 +10,8 @@
 #include <poll.h>
 #include <pty.h>
 #include <signal.h>
+#include <sys/prctl.h>
+#include <sys/socket.h>
 #include <sys/sysinfo.h>
 #include <sys/utsname.h>
 #include <sys/wait.h>
@@ -24,13 +26,14 @@ void sys_reap(void) { for (int i = 0; i < norphans; i++) if (waitpid(orphans[i],
 static Proc *procs; static Term *terms[64]; static int nterms; static int sargc; static char **sargv;
 static void proc_free(void *x) { Proc *p = x, **q = &procs; while (*q && *q != p) q = &(*q)->next; if (*q) *q = p->next; if (p->fd >= 0) close(p->fd); if (p->in >= 0) close(p->in); if (!p->dead && p->pid > 0) { kill(-p->pid, SIGKILL); leave(p->pid); } free(p->buf); free(p); }
 static HandleKind K_PROC = {.name = "process", .free = proc_free};
-int sys_pollfds(struct pollfd *p, int max) { int n = 0; for (Proc *q = procs; q && n < max; q = q->next) if (q->fd >= 0) p[n++] = (struct pollfd){q->fd, POLLIN, 0}; for (int i = 0; i < nterms && n < max; i++) if (terms[i]->fd >= 0) p[n++] = (struct pollfd){terms[i]->fd, terms[i]->nout ? POLLIN | POLLOUT : POLLIN, 0}; return n; }
+static int session = -1; // private line to the root part of the session: signing in and passwords
+int sys_pollfds(struct pollfd *p, int max) { int n = 0; if (session >= 0 && max) p[n++] = (struct pollfd){session, POLLIN, 0}; for (Proc *q = procs; q && n < max; q = q->next) if (q->fd >= 0) p[n++] = (struct pollfd){q->fd, POLLIN, 0}; for (int i = 0; i < nterms && n < max; i++) if (terms[i]->fd >= 0) p[n++] = (struct pollfd){terms[i]->fd, terms[i]->nout ? POLLIN | POLLOUT : POLLIN, 0}; return n; }
 // Programs are always started from an argument list, never through a shell.
 static char **argvof(Value v) { if (!IS_LIST(v) || !AS_LIST(v)->count) { wv_error("ต้องระบุคำสั่งเป็นรายการ (command must be a list of strings)"); return NULL; } ObjList *l = AS_LIST(v); char **a = calloc(l->count + 1, sizeof *a); if (!a) abort(); for (int i = 0; i < l->count; i++) { if (!IS_STR(l->v[i])) { free(a); wv_error("command must be a list of strings"); return NULL; } a[i] = AS_CSTR(l->v[i]); } return a; }
 static void childinit(const char *cwd) { for (int i = 1; i < 32; i++) signal(i, SIG_DFL); sigset_t s; sigemptyset(&s); sigprocmask(SIG_SETMASK, &s, NULL); if (cwd && chdir(cwd)) {} }
 FN(p_spawn) { // spawn([program, args...], cwd?)
   const char *cwd = NULL; if (argc > 1 && !IS_NULL(args[1])) { STR(1, c); cwd = c->s; } char **a = argvof(args[0]); if (!a) return V_NULL; int o[2], in[2]; if (pipe2(o, O_CLOEXEC)) { free(a); return wv_error("pipe: %s", strerror(errno)); } if (pipe2(in, O_CLOEXEC)) { close(o[0]); close(o[1]); free(a); return wv_error("pipe: %s", strerror(errno)); }
-  int pid = fork(); if (pid == 0) { setpgid(0, 0); childinit(cwd); dup2(in[0], 0); dup2(o[1], 1); dup2(o[1], 2); execvp(a[0], a); fprintf(stderr, "%s: %s\n", a[0], strerror(errno)); _exit(127); }
+  int pid = fork(); if (pid == 0) { setpgid(0, 0); childinit(cwd); prctl(PR_SET_PDEATHSIG, SIGKILL); dup2(in[0], 0); dup2(o[1], 1); dup2(o[1], 2); execvp(a[0], a); fprintf(stderr, "%s: %s\n", a[0], strerror(errno)); _exit(127); }
   free(a); close(o[1]); close(in[0]); if (pid < 0) { close(o[0]); close(in[1]); return wv_error("fork: %s", strerror(errno)); }
   setpgid(pid, pid); fcntl(o[0], F_SETFL, O_NONBLOCK); Proc *p = calloc(1, sizeof *p); if (!p) abort(); p->pid = pid; p->fd = o[0]; p->in = in[1]; p->limit = 16 << 20; p->next = procs; procs = p; return wv_handle(&K_PROC, p);
 }
@@ -93,13 +96,21 @@ FN(m_env) { STR(0, k); const char *v = getenv(k->s); return v ? wv_cstr(v) : V_N
 FN(m_ctl) { // ask init to do something privileged; init accepts only a few fixed words
   STR(0, c); int fd = open("/run/wavy.ctl", O_WRONLY | O_NONBLOCK | O_CLOEXEC); if (fd < 0) return V_FALSE; ssize_t r = write(fd, c->s, c->len); if (write(fd, "\n", 1)) {} close(fd); return V_BOOL(r == c->len);
 }
+FN(m_ask) { // ask([word, ...]): send a request to the session; the words are joined by zero bytes
+  if (!IS_LIST(args[0])) return wv_error("ask needs a list"); ObjList *l = AS_LIST(args[0]); char b[512]; size_t n = 0; if (session < 0) return V_FALSE;
+  for (int i = 0; i < l->count; i++) { if (!IS_STR(l->v[i])) return wv_error("ask needs a list of strings"); ObjString *s = AS_STR(l->v[i]); if (n + s->len + 1 > sizeof b || memchr(s->s, 0, s->len)) { explicit_bzero(b, sizeof b); return V_FALSE; } memcpy(b + n, s->s, s->len); n += s->len; b[n++] = 0; }
+  ssize_t r = send(session, b, n, MSG_NOSIGNAL | MSG_DONTWAIT); explicit_bzero(b, sizeof b); return V_BOOL(r == (ssize_t)n);
+}
+FN(m_answer) { char b[64]; if (session < 0) return V_NULL; ssize_t n = recv(session, b, sizeof b - 1, MSG_DONTWAIT); if (n == 0) { close(session); session = -1; } if (n <= 0) return V_NULL; b[n] = 0; return wv_cstr(b); }
 FN(m_args) { ObjList *l = wv_list(); for (int i = 2; i < sargc; i++) wv_push_item(l, wv_cstr(sargv[i])); return V_OBJ(l); }
 FN(m_exit) { double c = 0; if (argc && !arg_num(args, 0, &c)) return V_NULL; exit((int)c); }
 FN(m_stop) { INT(0, pid); return V_BOOL(!kill(pid, 0)); }
 void platform_open(void);
 void sys_open(int argc, char **argv) {
   sargc = argc; sargv = argv; platform_open(); term_open(); K_TERM.free = term_gone; signal(SIGPIPE, SIG_IGN); ObjMap *m = wv_module("sys");
-  wv_def(m, "spawn", p_spawn, 1, 2); wv_def(m, "terminal", p_term, 3, 4); wv_def(m, "stats", m_stats, 0, 0); wv_def(m, "processes", m_procs, 0, 0); wv_def(m, "info", m_info, 0, 0); wv_def(m, "net", m_net, 0, 0); wv_def(m, "kill", m_kill, 1, 1); wv_def(m, "running", m_stop, 1, 1); wv_def(m, "env", m_env, 1, 1); wv_def(m, "control", m_ctl, 1, 1); wv_def(m, "args", m_args, 0, 0); wv_def(m, "exit", m_exit, 0, 1);
+  wv_def(m, "spawn", p_spawn, 1, 2); wv_def(m, "terminal", p_term, 3, 4); wv_def(m, "stats", m_stats, 0, 0); wv_def(m, "processes", m_procs, 0, 0); wv_def(m, "info", m_info, 0, 0); wv_def(m, "net", m_net, 0, 0); wv_def(m, "kill", m_kill, 1, 1); wv_def(m, "running", m_stop, 1, 1); wv_def(m, "env", m_env, 1, 1); wv_def(m, "control", m_ctl, 1, 1); wv_def(m, "args", m_args, 0, 0); wv_def(m, "ask", m_ask, 1, 1); wv_def(m, "answer", m_answer, 0, 0);
+  const char *sf = getenv("WAVY_SESSION"); if (sf) { int fd = atoi(sf), type; socklen_t tl = sizeof type; if (fd > 2 && !getsockopt(fd, SOL_SOCKET, SO_TYPE, &type, &tl) && !fcntl(fd, F_SETFD, FD_CLOEXEC)) session = fd; unsetenv("WAVY_SESSION"); }
+  wv_def(m, "exit", m_exit, 0, 1);
   wv_method(&K_PROC, "read", p_read, 0, 0); wv_method(&K_PROC, "done", p_done, 0, 0); wv_method(&K_PROC, "code", p_code, 0, 0); wv_method(&K_PROC, "kill", p_kill, 0, 0); wv_method(&K_PROC, "write", p_write, 1, 1); wv_method(&K_PROC, "close", p_close, 0, 0);
   wv_method(&K_TERM, "update", t_pump, 0, 0); wv_method(&K_TERM, "send", t_send, 1, 1); wv_method(&K_TERM, "close", t_close, 0, 0);
 }

@@ -1,17 +1,22 @@
 // wavy-session: starts the desktop as the normal user on the first console, restarts it if it
-// ever stops, and accepts two words ("poweroff", "reboot") from it. Runs as root, so it stays small.
+// ever stops, accepts two words ("poweroff", "reboot") from it, and checks and changes the password of the
+// desktop user. Runs as root, so it stays small.
 #include <errno.h>
 #include <fcntl.h>
 #include <grp.h>
+#include <crypt.h>
 #include <linux/kd.h>
 #include <poll.h>
 #include <pwd.h>
+#include <shadow.h>
 #include <signal.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
+#include <sys/random.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <termios.h>
@@ -21,6 +26,7 @@
 #define CTL "/run/wavy.ctl"
 #define LOG "/var/log/wavy.log"
 static const char *user = "wavy";
+static int wire = -1; static bool greet; // our end of the private socket to the desktop; show the sign-in screen next time
 
 static double now(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec + t.tv_nsec / 1e9; }
 static void say(const char *s) { int fd = open(LOG, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC | O_NOFOLLOW, 0644); if (fd < 0) return; dprintf(fd, "[%ld] %s\n", (long)time(NULL), s); close(fd); }
@@ -38,19 +44,62 @@ static void become_user(const struct passwd *p) {
   if (chdir(p->pw_dir) && chdir("/")) _exit(126);
 }
 
+// ---- passwords
+static bool has_password(void) { struct spwd *s = getspnam(user); return s && s->sp_pwdp && s->sp_pwdp[0] && s->sp_pwdp[0] != '!' && s->sp_pwdp[0] != '*'; }
+static bool same(const char *a, const char *b) { size_t n = strlen(a), m = strlen(b); unsigned d = n != m; for (size_t i = 0; i < n && i < m; i++) d |= (unsigned char)a[i] ^ (unsigned char)b[i]; return !d; }
+static bool check(const char *pw) { // wrong tries make the next ones wait longer
+  static int fails; static double until; if (!has_password()) return true; if (now() < until) return false;
+  struct spwd *s = getspnam(user); char *h = s ? crypt(pw, s->sp_pwdp) : NULL; bool ok = h && h[0] != '*' && same(h, s->sp_pwdp);
+  if (ok) fails = 0; else if (++fails >= 5) until = now() + (fails >= 10 ? 60 : 10);
+  return ok;
+}
+static bool run_with(char *const argv[], const char *input) {
+  int p[2]; if (pipe2(p, O_CLOEXEC)) return false; pid_t c = fork(); if (c < 0) { close(p[0]); close(p[1]); return false; }
+  if (!c) { dup2(p[0], 0); int n = open("/dev/null", O_WRONLY); dup2(n, 1); dup2(n, 2); execv(argv[0], argv); _exit(127); }
+  close(p[0]); size_t n = strlen(input); bool ok = write(p[1], input, n) == (ssize_t)n; close(p[1]);
+  int st; pid_t r; while ((r = waitpid(c, &st, 0)) < 0 && errno == EINTR) {} return ok && r == c && WIFEXITED(st) && !WEXITSTATUS(st);
+}
+static void sudo_rule(bool ask) { // sudo asks for the password once there is one; a file edited by hand is left alone
+  static const char *head = "# Written by the session: sudo asks for the password as soon as one is set.\n%wheel ALL=(ALL:ALL) ";
+  const char *path = "/etc/sudoers.d/wavy", *tmp = "/etc/sudoers.d/wavy.new"; char b[1024] = {0}; int fd = open(path, O_RDONLY | O_CLOEXEC); if (fd >= 0) { if (read(fd, b, sizeof b - 1) < 0) b[0] = 0; close(fd); if (strncmp(b, head, strlen(head)) || !strstr(b, "NOPASSWD") == ask) return; } else return;
+  fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, 0440); if (fd < 0) return; bool ok = dprintf(fd, "%s%sALL\n", head, ask ? "" : "NOPASSWD: ") > 0 && !fchmod(fd, 0440) && !fsync(fd); close(fd); if (!ok || rename(tmp, path)) unlink(tmp);
+}
+static bool set_password(const char *pw) {
+  if (!*pw) { char *a[] = {"/usr/sbin/usermod", "-p", "!", (char *)user, NULL}; if (!run_with(a, "")) return false; sudo_rule(false); return true; }
+  size_t n = strlen(pw); if (n < 4 || n > 72) return false; for (size_t i = 0; i < n; i++) if ((unsigned char)pw[i] < 32) return false;
+  static const char set[] = "./ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"; unsigned char r[22]; if (getrandom(r, sizeof r, 0) != sizeof r) return false;
+  char salt[32] = "$2b$12$", in[256]; for (int i = 0; i < 22; i++) salt[7 + i] = set[r[i] & 63]; salt[28] = ".Oeu"[r[21] & 3]; // the last character carries only two bits
+  char *h = crypt(pw, salt); if (!h || strncmp(h, "$2b$12$", 7)) return false; snprintf(in, sizeof in, "%s:%s\n", user, h);
+  char *a[] = {"/usr/sbin/chpasswd", "-e", NULL}; if (!run_with(a, in)) return false; sudo_rule(true); return true;
+}
+static void serve(void) { // one request from the desktop: words that end in a zero byte
+  char b[513]; ssize_t n = recv(wire, b, 512, MSG_DONTWAIT); if (n == 0) { close(wire); wire = -1; } if (n <= 0) return; b[n] = 0;
+  const char *w[3] = {b, "", ""}; int c = 1; for (ssize_t i = 0; i < n - 1 && c < 3; i++) if (!b[i]) w[c++] = b + i + 1;
+  const char *a = "no";
+  if (!strcmp(w[0], "state")) a = has_password() ? "password" : "open";
+  else if (!strcmp(w[0], "enter")) a = check(w[1]) ? "yes" : "no";
+  else if (!strcmp(w[0], "change")) a = check(w[1]) && set_password(w[2]) ? "changed" : "refused";
+  else if (!strcmp(w[0], "logout")) { greet = true; a = "bye"; }
+  explicit_bzero(b, sizeof b); if (send(wire, a, strlen(a), MSG_NOSIGNAL | MSG_DONTWAIT) < 0) {}
+}
+
 static bool boot_flag(const char *word);
 static pid_t start(bool text) {
   struct passwd *p = getpwnam(user); if (!p || !p->pw_uid) { say("user account is missing"); return -1; }
-  pid_t pid = fork(); if (pid) return pid;
+  sudo_rule(has_password()); // also follows a password changed with passwd
+  if (wire >= 0) close(wire); wire = -1; int sv[2] = {-1, -1}; if (!text && socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, sv)) sv[0] = sv[1] = -1;
+  bool secret = has_password(), hello = greet; pid_t pid = fork(); if (pid) { if (sv[1] >= 0) close(sv[1]); wire = sv[0]; greet = false; return pid; }
   for (int i = 1; i < 32; i++) signal(i, SIG_DFL);
   sigset_t none; sigemptyset(&none); sigprocmask(SIG_SETMASK, &none, NULL);
   setsid(); int tty = open("/dev/tty1", O_RDWR); if (tty < 0) _exit(125);
   ioctl(tty, TIOCSCTTY, 1); if (fchown(tty, p->pw_uid, -1)) {} fchmod(tty, 0620);
   dup2(tty, 0);
-  if (text) { dup2(tty, 1); dup2(tty, 2); if (tty > 2) close(tty); setenv("TERM", "linux", 1); execl("/bin/login", "login", "-f", user, (char *)NULL); _exit(127); }
+  if (text) { dup2(tty, 1); dup2(tty, 2); if (tty > 2) close(tty); setenv("TERM", "linux", 1); if (secret) execl("/bin/login", "login", user, (char *)NULL); else execl("/bin/login", "login", "-f", user, (char *)NULL); _exit(127); }
   int log = open(LOG, O_WRONLY | O_CREAT | O_APPEND | O_NOFOLLOW, 0644); if (log < 0) log = open("/dev/null", O_WRONLY);
   dup2(log, 1); dup2(log, 2); if (log > 2) close(log); if (tty > 2) close(tty);
-  bool frames = boot_flag("wavy.frames"); become_user(p); if (frames) setenv("WAVY_FRAMES", "1", 1); // write frame times to the log
+  int priv = sv[1] >= 0 ? fcntl(sv[1], F_DUPFD, 10) : -1;
+  bool frames = boot_flag("wavy.frames"); become_user(p); setenv("WAVY_GREET", secret ? "password" : hello ? "open" : "", 1); if (priv >= 0) { char num[12]; snprintf(num, sizeof num, "%d", priv); setenv("WAVY_SESSION", num, 1); }
+  if (frames) setenv("WAVY_FRAMES", "1", 1); // write frame times to the log
   execl("/system/bin/wavy", "wavy", "/system/desktop.wv", (char *)NULL); _exit(127);
 }
 
@@ -82,7 +131,7 @@ int main(void) {
       int status; pid_t p = waitpid(-1, &status, WNOHANG);
       if (p == child) { char m[80]; if (WIFSIGNALED(status)) snprintf(m, sizeof m, "session ended by signal %d", WTERMSIG(status)); else snprintf(m, sizeof m, "session ended with code %d", WEXITSTATUS(status)); say(m); break; }
       if (p > 0) continue;
-      struct pollfd f = {ctl, POLLIN, 0}; poll(&f, 1, 1000); // the timeout also covers a child that ended just before the call
+      struct pollfd f[2] = {{ctl, POLLIN, 0}, {wire, POLLIN, 0}}; poll(f, 2, 1000); if (wire >= 0 && f[1].revents) serve(); // the timeout also covers a child that ended just before the call
       char c; while (ctl >= 0 && read(ctl, &c, 1) == 1) {
         if (c != '\n') { if (len < sizeof line - 1) line[len++] = c; else len = sizeof line - 1, longline = true; continue; } // too long: ignored up to the end of the line
         if (!longline) { line[len] = 0; if (!strcmp(line, "poweroff") || !strcmp(line, "reboot")) power(line); }
@@ -90,7 +139,7 @@ int main(void) {
       }
     }
     console_text();
-    quick = now() - began < 8 ? quick + 1 : 0;
+    quick = !greet && now() - began < 8 ? quick + 1 : 0;
     if (quick >= 4 && !text) { say("the desktop keeps stopping, switching to the text console"); text = true; quick = 0; }
     usleep(quick ? 400000 : 50000);
   }
