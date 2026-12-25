@@ -1,0 +1,107 @@
+// The sign-in screen. It only draws and collects what is typed: the password is checked by the session (runtime/session.c).
+use core
+use icons
+use ui as uilib
+
+let tr = core.tr
+// how: "password" asks for it, "open" needs only a click, "setup" is the first start.
+// act has ask(words, reply), enter() and power(word), supplied by the desktop.
+type Login {
+  fn init(how, act) {
+    self.how = how
+    self.act = act
+    self.ui = uilib.UI(null)
+    self.pw = uilib.field_state()
+    self.again = uilib.field_state()
+    self.name = uilib.field_state(core.settings.name)
+    self.error = ""
+    self.busy = false
+    self.shake = 0
+    self.ui.focus = how == "setup" ? self.name : self.pw
+  }
+  fn fail(text) { self.error = text
+    self.busy = false
+    self.shake = time.now()
+    self.pw.text = ""
+    self.again.text = "" }
+  fn moving() => time.now() - self.shake < 420
+  fn enter() {
+    if self.busy { return null }
+    if self.how == "open" { return self.act.enter() }
+    if self.pw.text == "" { return self.ui.focus = self.pw }
+    self.busy = true
+    self.error = ""
+    if !self.act.ask(["enter", self.pw.text], fn(a) { if a == "yes" { self.pw.text = ""
+          self.act.enter() } else { self.fail(tr("รหัสผ่านไม่ถูกต้อง", "Wrong password")) } }) { self.fail(tr("ระบบเข้าสู่ระบบไม่ตอบรับ", "The sign-in service does not answer")) }
+  }
+  fn create() {
+    if self.busy { return null }
+    let bad = check(self.pw.text, self.again.text)
+    if bad { return self.fail(bad) }
+    self.busy = true
+    self.error = ""
+    self.keep_name()
+    if !self.act.ask(["change", "", self.pw.text], fn(a) { if a == "changed" { self.pw.text = ""
+          self.again.text = ""
+          self.act.enter() } else { self.fail(tr("ตั้งรหัสผ่านไม่สำเร็จ", "The password could not be set")) } }) { self.fail(tr("ระบบเข้าสู่ระบบไม่ตอบรับ", "The sign-in service does not answer")) }
+  }
+  fn keep_name() { let n = self.name.text.trim().sub(0, 40)
+    if n != "" { core.settings.name = n }
+    core.save() }
+  fn draw(g, w, h, wall, ev) {
+    let u = self.ui, c = core.c, cx = floor(w / 2), setup = self.how == "setup"
+    if ev { u.mx = ev.x ?? u.mx
+      u.my = ev.y ?? u.my
+      ev.used = false }
+    u.begin(g, w, h, ev)
+    if ev and setup and u.key("tab") { let l = [self.name, self.pw, self.again]
+      u.focus = l[((l.index(u.focus) ?? -1) + 1) % 3] }
+    g.image(wall, 0, 0)
+    let d = core.local_date()
+    g.text(cx, h * 0.12, "{core.day_name(d.weekday)} {d.day} {core.month_name(d.month)}", 20, 0xe8ffffff, 500, 1)
+    g.text(cx, h * 0.12 + 58, core.clock_text(d), 76, 0xf4ffffff, 600, 1)
+    let y = floor(setup ? max(h * 0.12 + 112, min(h * 0.36, h - 530)) : max(h * 0.12 + 150, h * 0.52)), t = time.now() - self.shake, dx = t < 420 ? math.sin(t / 420 * math.pi * 6) * 9 * (1 - t / 420) : 0
+    g.circle(cx, y + 40, 43, 0x66ffffff)
+    g.path("O50 50 50", cx - 40, y, 0.8, 0x5ad1f5, 0x4a35c9)
+    icons.logo(g, cx - 34, y + 6, 68, 0xffffff)
+    y += 104
+    let fw = 260, fx = floor(cx - fw / 2 + dx)
+    if setup {
+      g.text(cx, y, tr("ยินดีต้อนรับสู่ Wavy OS", "Welcome to Wavy OS"), 22, 0xffffff, 700, 1)
+      g.text(cx, y + 28, tr("ตั้งรหัสผ่านไว้ใช้ตอนเข้าสู่ระบบ หรือข้ามไปก่อนก็ได้", "Choose a password for signing in, or skip it for now"), 13.5, 0xe0ffffff, 400, 1)
+      y += 54
+      let go = false
+      if u.field(self.name, fx, y, fw, 34, tr("ชื่อของคุณ", "Your name"), {glyph: "user", keep: true}) == "enter" { u.focus = self.pw }
+      if u.field(self.pw, fx, y + 42, fw, 34, tr("รหัสผ่าน", "Password"), {glyph: "lock", secret: true, keep: true}) == "enter" { u.focus = self.again }
+      if u.field(self.again, fx, y + 84, fw, 34, tr("รหัสผ่านอีกครั้ง", "Password again"), {glyph: "lock", secret: true, keep: true}) == "enter" { go = true }
+      y += 130
+      if u.button(cx - 130, y, 84, 34, tr("ข้าม", "Skip")) and !self.busy { self.keep_name()
+        self.act.enter()
+        return u.finish() }
+      if u.button(cx - 38, y, 168, 34, self.busy ? tr("กำลังตั้งรหัส…", "Setting…") : tr("ตั้งรหัสและเริ่มใช้", "Set and Start"), "primary") or go { self.create() }
+      y += 52
+    } else {
+      g.text(cx, y, core.settings.name, 21, 0xffffff, 700, 1)
+      y += 26
+      if self.how == "open" { if u.button(cx - 80, y, 160, 36, tr("เข้าสู่ระบบ", "Sign In"), "primary") or u.key("enter") { self.act.enter()
+          return u.finish() } }
+      else { let r = u.field(self.pw, fx, y, fw - 42, 36, tr("รหัสผ่าน", "Password"), {glyph: "lock", secret: true, keep: true})
+        if u.hit(fx + fw - 34, y + 1, 34, 34) or r == "enter" { self.enter() }
+        g.circle(fx + fw - 17, y + 18, 17, self.busy ? 0x60ffffff : c.accent)
+        if self.busy { g.text(fx + fw - 17, y + 17, "…", 18, 0xffffff, 700, 1) } else { icons.glyph(g, "forward", fx + fw - 26, y + 9, 18, 0xffffff, 2.4) } }
+      y += 56
+    }
+    let note = self.error != "" ? self.error : self.how == "open" ? "" : tr("แป้นพิมพ์: ", "Keyboard: ") + (screen.layout() == "th" ? "ไทย" : "English") + tr("   สลับด้วย Ctrl+Space", "   switch with Ctrl+Space")
+    if note != "" { let nw = gfx.measure(note, 12.5, 500) + 28
+      g.rect(cx - nw / 2, y - 4, nw, 26, 13, self.error != "" ? 0xd0c9302c : 0x38000000)
+      g.text(cx, y + 9, note, 12.5, 0xffffff, 500, 1) }
+    for i, q in [["refresh", tr("เริ่มใหม่", "Restart"), "reboot"], ["power", tr("ปิดเครื่อง", "Shut Down"), "poweroff"]] { let x = cx - 60 + i * 120, by = h - 92
+      if u.hit(x - 40, by - 26, 80, 76) { self.act.power(q[2]) }
+      g.circle(x, by, 22, u.hov ? 0x66ffffff : 0x36ffffff)
+      icons.glyph(g, q[0], x - 11, by - 11, 22, 0xffffff)
+      g.text(x, by + 36, q[1], 12, 0xe8ffffff, 500, 1) }
+    u.finish()
+  }
+}
+// what is wrong with a new password, or null
+fn check(a, b) => a.len() < 4 ? tr("รหัสผ่านต้องยาวอย่างน้อย 4 ตัว", "Use at least 4 characters") : a.bytes() > 72 ? tr("รหัสผ่านยาวเกินไป", "The password is too long") : a != b ? tr("รหัสผ่านสองช่องไม่ตรงกัน", "The two passwords differ") : null

@@ -3,6 +3,7 @@ use core
 use icons
 use wallpaper
 use ui as uilib
+use login
 
 let sys_dir = sys.env("WAVY_SYS") ?? "/system"
 let tr = core.tr
@@ -17,6 +18,7 @@ let mouse = {x: 0, y: 0, down: false, grab: null, hover: null, last: 0, lx: 0, l
 let toasts = [], anims = [], timers = []
 let menu = null, spot = null, pad = null, expose = null, dialog = null, center = null, switcher = null
 let dock = {items: [], amount: 0, inside: false, x: 0, y: 0, w: 0, h: 0, hover: null, bounce: {}, hide: 0}
+let lock = null, veil = null           // the sign-in screen, and its picture while it fades away
 let clock_shown = ""
 
 // ================================================================ damage
@@ -409,9 +411,79 @@ fn system_menu() => [
   {label: tr("ตั้งค่า…", "Settings…"), key: "Ctrl ,", action: fn() { launch("settings") }},
   {label: tr("โหลดแอปของฉันใหม่", "Reload my apps"), action: fn() { scan_user_apps()
     notify(tr("โหลดแอปแล้ว", "Apps reloaded"), tr("แอปในโฟลเดอร์ Apps พร้อมใช้", "Apps in your Apps folder are ready"), "studio") }}, {sep: true},
+].extend(session_menu())
+fn session_menu() => [
+  {label: tr("ล็อกหน้าจอ", "Lock Screen"), key: "Cmd L", off: !account.secret, action: fn() { lock_screen("password") }},
+  {label: tr("ออกจากระบบ…", "Log Out…"), action: log_out}, {sep: true},
   {label: tr("เริ่มเครื่องใหม่…", "Restart…"), action: fn() { power("reboot") }},
   {label: tr("ปิดเครื่อง…", "Shut Down…"), action: fn() { power("poweroff") }},
 ]
+
+// ---------------------------------------------------------------- signing in and out
+let account = {secret: false, waiting: []}   // whether there is a password, and who waits for an answer
+fn ask(words, reply) {
+  if !sys.ask(words) { return false }
+  account.waiting.push(reply)
+  return true }
+fn read_answers() { let a = sys.answer()
+  while a != null { if account.waiting.len() > 0 { account.waiting.remove_at(0)(a) }
+    a = sys.answer() } }
+fn read_account() => ask(["state"], fn(a) { account.secret = a == "password"
+    for w in wins { if w.app.id == "settings" { w.dirty = true } } })
+fn lock_screen(how) {
+  if lock { return null }
+  close_popups()
+  if switcher { dmg_switch()
+    switcher = null }
+  pad = null
+  expose = null
+  mouse.grab = null
+  dock.press = null
+  lock = login.Login(how, {ask, enter: fn() { unlock() }, power: fn(what) { fade_out()
+        if !sys.control(what) { dmg_all() } }})
+  lock_wall()
+  set_cursor("arrow")
+  dmg_all()
+}
+fn lock_wall() { lock.wall = gfx.surface(SW, SH)
+  lock.wall.image(wall, 0, 0)
+  lock.wall.blur(0, 0, SW, SH, 44, 0, 0x48101420) }
+fn unlock() {
+  if !lock { return null }
+  let s = gfx.surface(SW, SH)
+  s.image(back, 0, 0)
+  lock = null
+  idle_since = time.now()
+  read_account()
+  for w in wins { w.dirty = true }
+  veil = {s, a: 1}
+  animate(260, fn(t) { if veil { veil.a = 1 - core.smooth(t)
+      if t >= 1 { veil = null }
+      dmg_all() } })
+}
+let idle_since = time.now()
+fn lock_event(e) {   // while locked nothing else on the desktop sees the mouse or the keys
+  if e.x != null { mouse.x = e.x
+    mouse.y = e.y }
+  if e.type == "down" { mouse.down = true }
+  if e.type == "up" { mouse.down = false }
+  if e.type == "key" and ((e.key == "space" and (e.ctrl or e.cmd)) or (e.key == "shift" and e.alt) or (e.key == "alt" and e.shift)) { if !e.repeat { toggle_layout() }
+    return dmg_all() }
+  let l = lock
+  back.noclip()
+  l.draw(back, SW, SH, l.wall, e)
+  if lock { set_cursor(l.ui.cursor) }
+  dmg_all()
+}
+fn log_out() {
+  open_dialog({title: tr("ออกจากระบบหรือไม่", "Log out now?"), text: tr("หน้าต่างทั้งหมดจะปิด งานที่ยังไม่บันทึกจะหายไป", "All windows close. Unsaved work will be lost."), buttons: [tr("ยกเลิก", "Cancel"), tr("ออกจากระบบ", "Log Out")], done: fn(i, t) {
+    if i == 1 { for w in wins { if !w.dead and w.view and w.view.closing { guard(1500, w.view.closing) } }
+      core.save()
+      if ask(["logout"], fn(a) { fade_out()
+          sys.exit(0) }) { return null }
+      for w in wins.copy() { close_window(w, false) }   // without a session there is only this program
+      lock_screen("open") } }})
+}
 fn power(what) {
   let off = what == "poweroff"
   open_dialog({title: off ? tr("ปิดเครื่องตอนนี้หรือไม่", "Shut down now?") : tr("เริ่มเครื่องใหม่หรือไม่", "Restart now?"), text: tr("งานที่ยังไม่บันทึกจะหายไป", "Unsaved work will be lost."), buttons: [tr("ยกเลิก", "Cancel"), off ? tr("ปิดเครื่อง", "Shut Down") : tr("เริ่มใหม่", "Restart")], done: fn(i, t) {
@@ -459,8 +531,11 @@ fn draw_bar(g) {
     g.text(x + 9, BAR / 2, m.title, 13, fg, i == 0 ? 600 : 400)
     x += w + 18 }
   // right side, from the edge inwards
-  let d = core.local_date(), t = "{core.day_name(d.weekday)} {d.day} {core.month_name(d.month).sub(0, core.settings.lang == "th" ? 20 : 3)}  {core.clock_text(d)}", w = gfx.measure(t, 13, 500), r = SW - 10
+  let d = core.local_date(), t = "{core.day_name(d.weekday)} {d.day} {core.month_name(d.month).sub(0, core.settings.lang == "th" ? 20 : 3)}  {core.clock_text(d)}", w = gfx.measure(t, 13, 500), r = SW - 6
   clock_shown = t
+  slot(r - 32, 32, "session", session_menu)
+  icons.glyph(g, "logout", r - 25, 5.5, 17, fg)
+  r -= 34
   slot(r - w - 14, w + 14, "clock", null)
   g.text(r - 7, BAR / 2, t, 13, fg, 500, 2)
   r -= w + 18
@@ -914,6 +989,7 @@ fn paint(r) {
   let g = back
   g.noclip()
   g.clip(r[0], r[1], r[2], r[3])
+  if lock { return lock.draw(g, SW, SH, lock.wall, null) }
   if pad and pad.a >= 1 { draw_pad(g)
     draw_toasts(g)
     return null }
@@ -941,6 +1017,7 @@ fn paint(r) {
     g.shadow(floor(x), floor(y) + 12, floor(w), floor(h), 13, 36, 0.45 * a)
     g.image(dialog.surf, x, y, w, h, a, 13)
     g.border(x, y, w, h, 13, 1, core.settings.dark ? 0x40ffffff : 0x20000000) }
+  if veil { g.image(veil.s, 0, 0, SW, SH, veil.a) }
 }
 // Glass panels blur what is under them, so each must be repainted as one piece.
 fn glass() {
@@ -1200,6 +1277,8 @@ fn on_key(e) {
   let raw = wins.len() > 0 and front() and front().app.raw_keys and !pad and !expose   // F3 and F4 belong to terminal programs
   if k == "f3" and !raw { return expose ? close_expose() : open_expose() }
   if k == "f4" and !e.alt and !raw { return pad ? close_pad() : open_pad() }
+  if k == "l" and e.cmd and !e.ctrl { if account.secret { lock_screen("password") }
+    return null }
   if k == "print" { return screenshot() }
   if menu { if k == "esc" { close_menu() }
     else if k == "down" or k == "up" { let n = menu.items.len(), i = menu.hot
@@ -1249,6 +1328,8 @@ fn on_resize() {
   SW = s.w
   SH = s.h
   wall = wallpaper.make(SW, SH)
+  if lock { lock_wall() }
+  veil = null
   if pad { pad = null }
   expose = null
   close_popups()
@@ -1261,7 +1342,7 @@ fn on_resize() {
   desk_scan()
   dmg_all()
 }
-core.hooks.merge({launch, notify, open_path, open_dialog, apply, move_to_trash, empty_trash, scan_user_apps, desk_scan, check_trash, set_mode: fn(w, h) { if screen.set_mode(w, h) { core.settings.mode = "{w}x{h}"
+core.hooks.merge({account, ask, read_account, launch, notify, open_path, open_dialog, apply, move_to_trash, empty_trash, scan_user_apps, desk_scan, check_trash, set_mode: fn(w, h) { if screen.set_mode(w, h) { core.settings.mode = "{w}x{h}"
       core.save()
       on_resize()
       return true }
@@ -1287,9 +1368,15 @@ fn loop() {
     for t in timers { wait = min(wait, t.at - now) }
     for w in wins { if !w.dead and w.view and w.view.interval { wait = min(wait, w.next_tick - now) } }
     if anims.len() > 0 or damage.len() > 0 { wait = 15.5 - (now - last) }
-    for w in wins { if w.dirty and !w.min { wait = 15.5 - (now - last) } }
+    if lock { if lock.moving() { dmg_all()
+        wait = 15.5 - (now - last) } }
+    else { for w in wins { if w.dirty and !w.min { wait = 15.5 - (now - last) } } }
     let events = screen.poll(max(0, wait)), shots = []
-    for e in events { match e.type {
+    read_answers()
+    if events.len() > 0 { idle_since = now }
+    for e in events { if lock and ["move", "down", "up", "scroll", "key", "keyup"].has(e.type) { lock_event(e)
+        continue }
+      match e.type {
         "move" => on_move(e)
         "down" => on_down(e)
         "up" => on_up(e)
@@ -1311,13 +1398,15 @@ fn loop() {
           if protect(w, fn() => w.view.tick(now)) == true { w.dirty = true } } } }
     if now - slow > 1000 { slow = now
       let d = core.local_date(), t = core.clock_text(d)
-      if !clock_shown.ends(t) { dmg(0, 0, SW, BAR) }
+      if !clock_shown.ends(t) { if lock { clock_shown = t
+          dmg_all() } else { dmg(0, 0, SW, BAR) } }
+      if core.settings.autolock > 0 and account.secret and !lock and now - idle_since > core.settings.autolock * 60000 { lock_screen("password") }
       read_net()
       check_trash()
       desk_scan() }
     if now - last < 14 and shots.len() == 0 { continue }
     run_anims(now)
-    for w in wins { if w.dirty and !w.min and !w.dead { draw_window(w) } }
+    if !lock { for w in wins { if w.dirty and !w.min and !w.dead { draw_window(w) } } }
     if damage.len() > 0 { if dialog and dialog.surf { draw_dialog() }
       compose()
       if times { times.push(time.now() - now)
@@ -1332,9 +1421,14 @@ screen.layout(core.settings.layout)
 let size = screen.size()
 SW = size.w
 SH = size.h
+let greet = sys.env("WAVY_GREET") ?? "", fresh = !fs.exists(core.home + "/.config/welcomed")
 first_run()
 load_apps()
 on_resize()
+read_account()
+if greet == "password" { lock_screen("password") }
+else if fresh and sys.env("WAVY_GREET") != null and !(fs.read("/proc/cmdline") ?? "").has("wavy.live") { lock_screen("setup") }
+else if greet == "open" { lock_screen("open") }
 for a in sys.args() { launch(a) }
 // A mistake in one place must not close everybody's windows: note it, drop whatever was moving, and go on
 let faults = []
@@ -1355,6 +1449,7 @@ while true {
   switcher = null
   center = null
   mouse.grab = null
+  veil = null
   for w in wins { w.fx = null
     w.ui.active = null }
   wins = wins.filter(fn(w) => !w.dead)

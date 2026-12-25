@@ -1,9 +1,11 @@
 use core
 use icons
 use wallpaper
+use ui as uilib
+use login
 let app = {id: "settings", name: "ตั้งค่า", name_en: "Settings", w: 760, h: 540, min_w: 640, min_h: 420, single: true}
 let tr = core.tr
-let pages = [["look", "palette", "รูปลักษณ์", "Appearance", 0x8e5cf7], ["wallpaper", "picture", "ภาพพื้นหลัง", "Wallpaper", 0x12a5a8], ["dock", "desktop", "Dock", "Dock", 0x3a3d45], ["display", "eye", "จอภาพ", "Display", 0x0a7aff], ["language", "language", "ภาษาและแป้นพิมพ์", "Language & Keyboard", 0xf7821b], ["time", "clock", "วันที่และเวลา", "Date & Time", 0xf4503f], ["network", "net", "เครือข่าย", "Network", 0x34b858], ["storage", "disk", "พื้นที่จัดเก็บ", "Storage", 0x6d7482], ["about", "info", "เกี่ยวกับ", "About", 0x6d7482]]
+let pages = [["look", "palette", "รูปลักษณ์", "Appearance", 0x8e5cf7], ["wallpaper", "picture", "ธีมและภาพพื้นหลัง", "Themes & Wallpaper", 0x12a5a8], ["account", "user", "บัญชีและรหัสผ่าน", "Account & Password", 0x4a57e6], ["dock", "desktop", "Dock", "Dock", 0x3a3d45], ["display", "eye", "จอภาพ", "Display", 0x0a7aff], ["language", "language", "ภาษาและแป้นพิมพ์", "Language & Keyboard", 0xf7821b], ["time", "clock", "วันที่และเวลา", "Date & Time", 0xf4503f], ["network", "net", "เครือข่าย", "Network", 0x34b858], ["storage", "disk", "พื้นที่จัดเก็บ", "Storage", 0x6d7482], ["about", "info", "เกี่ยวกับ", "About", 0x6d7482]]
 type Settings {
   fn init(win, page) { self.win = win
     self.page = "look"
@@ -11,10 +13,22 @@ type Settings {
     self.scroll = {y: 0}
     self.previews = {}
     self.info = sys.info()
+    self.pw = [uilib.field_state(), uilib.field_state(), uilib.field_state()]   // old, new, new again
+    self.note = null
+    self.job = null      // a picture being drawn
+    self.scene = null
+    self.name = uilib.field_state(core.settings.name)
     if page { self.open(page) } }
   fn open(p) { for q in pages { if q[0] == p { self.page = p
         self.scroll.y = 0 } } }
-  fn tick(now) => self.page == "network" or self.page == "time" or self.page == "about"
+  fn tick(now) { if self.job and self.job.done() { let ok = self.job.code() == 0
+      self.job = null
+      self.interval = 2000
+      if ok { core.settings.picture = self.to
+        core.hooks.apply()
+        core.hooks.notify(tr("วาดภาพใหม่เสร็จแล้ว", "Your picture is ready"), core.base_name(self.to), "photos") } else { core.hooks.notify(tr("วาดภาพไม่สำเร็จ", "The picture could not be made"), "", "settings") }
+      return true }
+    return self.page == "network" or self.page == "time" or self.page == "about" }
   fn set(k, v) { core.settings[k] = v
     core.hooks.apply() }
   fn preview(i) { let k = "{i}{core.settings.dark}"
@@ -29,6 +43,69 @@ type Settings {
     if sub { u.g.text(x + 16, y + 40, gfx.fit(sub, w - 150, 12), 12, c.text2) }
     return y + (sub ? 29 : 24)
   }
+  fn themes(u, x, y, r) { let c = core.c, g = u.g, s = core.settings, w = u.w - x - 10, base = wallpaper.list.len()
+    let m = self.line(u, y, tr("ปรับสีและโหมดให้เข้ากับภาพ", "Match colours and mode to the picture"))
+    if u.switch(r - 40, m - 12, s.match_theme) { self.set("match_theme", !s.match_theme) }
+    y += 56
+    let cols = max(2, floor(w / 165)), cw = floor((w - 14 - (cols - 1) * 12) / cols), ch = floor(cw * 0.6), rowh = ch + 32
+    let rows = ceil(wallpaper.scenes.len() / cols) + ceil(base / cols), foot = 50, top = y
+    u.scroll(self.scroll, x - 4, top, w + 6, u.h - top - foot, rows * rowh + 74)
+    y += 6 - self.scroll.y
+    fn cell(i, k, name, accent, dark) { let px = x + (k % cols) * (cw + 12), py = y + 22 + floor(k / cols) * rowh, on = s.wallpaper == i and s.picture == ""
+      if py > u.h or py + rowh < top { return null }
+      if u.hit(px, py, cw, ch) { s.picture = ""
+        if s.match_theme and accent != null { s.accent = accent
+          s.dark = dark }
+        self.set("wallpaper", i) }
+      g.image(self.preview(i), px, py, cw, ch, 1, 9)
+      if on { g.border(px - 3, py - 3, cw + 6, ch + 6, 12, 3, c.accent) } else if u.hov { g.border(px, py, cw, ch, 9, 2, 0x80ffffff) }
+      g.text(px + cw / 2, py + ch + 14, gfx.fit(name, cw, 12), 12, on ? c.accent : c.text2, on ? 600 : 400, 1) }
+    g.text(x, y + 6, tr("ฉากสามมิติ", "Scenes"), 12, c.text3, 600)
+    for k, q in wallpaper.scenes { cell(base + k, k, tr(q.name[0], q.name[1]), q.accent, q.dark) }
+    y += ceil(wallpaper.scenes.len() / cols) * rowh + 26
+    g.text(x, y + 6, tr("คลื่น", "Waves"), 12, c.text3, 600)
+    for k, q in wallpaper.list { cell(k, k, tr(q.name[0], q.name[1]), null, false) }
+    u.end_scroll(self.scroll)
+    let by = u.h - foot
+    g.fill(201, by, u.w - 201, 1, c.line)
+    let ready = fs.exists(wallpaper.tool), scene = s.picture == "" and s.wallpaper >= base ? wallpaper.scenes[s.wallpaper - base] : self.scene
+    let note = self.job ? tr("กำลังวาดภาพใหม่ ใช้งานอย่างอื่นต่อได้เลย", "Drawing a new picture; you can keep working") : s.picture != "" ? tr("กำลังใช้รูป {core.base_name(s.picture)}", "Using {core.base_name(s.picture)}") : tr("เลือกฉาก แล้วสร้างภาพใหม่ที่ไม่ซ้ำใครได้", "Pick a scene, then make a picture of your own")
+    u.label(x, by + 25, r - x - 150, note, 12.5, c.text2)
+    if ready and scene and !self.job and u.button(r - 126, by + 10, 140, 30, tr("สร้างภาพใหม่", "New Picture"), "primary") { self.render(scene) } }
+  fn render(scene) { let d = core.home + "/Pictures", z = screen.size(), seed = floor(time.unix()) % 1000000
+    if !fs.exists(d) { fs.mkdir(d) }
+    self.scene = scene
+    let to = core.join(d, core.free_name(d, "{scene.id}-{seed}.jpg"))
+    self.job = sys.spawn(["nice", "-n", "15", wallpaper.tool, scene.id, str(z.w), str(z.h), to, str(seed), "3"], core.home)
+    self.to = to
+    self.interval = 300 }
+  fn forget() { for f in self.pw { f.text = "" } }
+  fn change(old, new, done) {   // the session checks the old password and stores the new one
+    let ok = core.hooks.ask(["change", old, new], fn(a) { self.note = a == "changed" ? [done, true] : [tr("รหัสผ่านเดิมไม่ถูกต้อง หรือลองบ่อยเกินไป", "Wrong current password, or too many tries"), false]
+      self.forget()
+      core.hooks.read_account()
+      self.win.dirty = true })
+    if !ok { self.note = [tr("ระบบเข้าสู่ระบบไม่ตอบรับ", "The sign-in service does not answer"), false]
+      self.forget() } }
+  fn account(u, x, y, r) { let c = core.c, g = u.g, s = core.settings, has = core.hooks.account.secret, w = u.w - x - 24
+    let m = self.line(u, y, tr("ชื่อ", "Name")), res = u.field(self.name, r - 200, m - 15, 200, 30, tr("ชื่อของคุณ", "Your name"))
+    if res == "change" and self.name.text.trim() != "" { s.name = self.name.text.trim().sub(0, 40)
+      core.save() }
+    y += 58
+    g.rect(x, y, w, has ? 196 : 154, 10, c.card)
+    g.text(x + 16, y + 24, has ? tr("เปลี่ยนรหัสผ่าน", "Change password") : tr("ตั้งรหัสผ่าน", "Set a password"), 13.5, c.text, 600)
+    let fy = y + 42, go = false, names = [tr("รหัสผ่านเดิม", "Current password"), tr("รหัสผ่านใหม่", "New password"), tr("รหัสผ่านใหม่อีกครั้ง", "New password again")]
+    for i in 0..3 { if i > 0 or has { if u.field(self.pw[i], x + 16, fy, 260, 30, names[i], {secret: true, glyph: "lock"}) == "enter" { if i < 2 { u.focus = self.pw[i + 1] } else { go = true } }
+        fy += 38 } }
+    if u.button(x + 16, fy, 126, 30, has ? tr("เปลี่ยนรหัส", "Change") : tr("ตั้งรหัสผ่าน", "Set Password"), "primary") or go { let bad = login.check(self.pw[1].text, self.pw[2].text)
+      if bad { self.note = [bad, false] } else { self.change(self.pw[0].text, self.pw[1].text, tr("ตั้งรหัสผ่านแล้ว", "Password set")) } }
+    if has and u.button(x + 150, fy, 126, 30, tr("เอารหัสออก", "Remove")) { self.change(self.pw[0].text, "", tr("เอารหัสผ่านออกแล้ว", "Password removed")) }
+    if self.note { for i, l in gfx.wrap(self.note[0], w - 320, 12.5, 500) { g.text(x + 292, y + 57 + i * 19, l, 12.5, self.note[1] ? c.green : c.red, 500) } }
+    y += has ? 206 : 164
+    m = self.line(u, y, tr("ล็อกเมื่อไม่ได้ใช้", "Lock when idle"), has ? null : tr("ต้องตั้งรหัสผ่านก่อน", "Needs a password first"))
+    let times = [0, 5, 15, 30], at = max(0, times.index(s.autolock) ?? 0), v = u.segments(r - 260, m - 14, 260, 28, [tr("ไม่ล็อก", "Never"), tr("5 นาที", "5 min"), tr("15 นาที", "15 min"), tr("30 นาที", "30 min")], at)
+    if v != at { self.set("autolock", times[v]) }
+    u.paragraph(x + 4, y + (has ? 58 : 68), w - 8, tr("เมื่อมีรหัสผ่าน คำสั่ง sudo ในเทอร์มินัลจะถามรหัสนี้ด้วย", "With a password, sudo in the terminal asks for it too"), 12.5) }
   fn fact(u, y, label, value) { let m = self.line(u, y, label)
     u.g.text(u.w - 40, m, gfx.fit(value, u.w - 420, 13), 13, core.c.text2, 400, 2)
     return y + 54 }
@@ -62,15 +139,8 @@ type Settings {
         u.button(x + 136, y + 170, 110, 32, tr("ปุ่มรอง", "Secondary"))
         g.text(x + 16, y + 236, tr("ข้อความตัวอย่าง สวยงามอ่านง่ายทุกขนาด", "The quick brown fox jumps over the lazy dog"), 15, c.text)
         g.text(x + 16, y + 260, tr("ข้อความรอง", "Secondary text"), 12.5, c.text2) }
-      "wallpaper" => {
-        let cols = max(2, floor((w - x - 10) / 170)), cw = (w - x - 24 - (cols - 1) * 14) / cols, ch = floor(cw * 0.63)
-        for i, p in wallpaper.list { let px = x + (i % cols) * (cw + 14), py = y + floor(i / cols) * (ch + 36), on = s.wallpaper == i and s.picture == ""
-          if u.hit(px, py, cw, ch) { s.picture = ""
-            self.set("wallpaper", i) }
-          g.image(self.preview(i), px, py, cw, ch, 1, 9)
-          if on { g.border(px - 3, py - 3, cw + 6, ch + 6, 12, 3, c.accent) } else if u.hov { g.border(px, py, cw, ch, 9, 2, 0x80ffffff) }
-          g.text(px + cw / 2, py + ch + 15, tr(p.name[0], p.name[1]), 12.5, on ? c.accent : c.text2, on ? 600 : 400, 1) }
-        g.text(x, h - 28, s.picture != "" ? tr("กำลังใช้รูป {core.base_name(s.picture)}", "Using {core.base_name(s.picture)}") : tr("ใช้รูปของคุณได้จากแอปรูปภาพ", "To use your own picture, open it in Photos"), 12.5, c.text2) }
+      "wallpaper" => self.themes(u, x, y, r)
+      "account" => self.account(u, x, y, r)
       "dock" => {
         let m = self.line(u, y, tr("ขนาด", "Size")), v = (s.dock_size - 36) / 44, n = u.slider(r - 190, m - 12, 180, v, "size")
         if n != v { s.dock_size = round(36 + n * 44)
