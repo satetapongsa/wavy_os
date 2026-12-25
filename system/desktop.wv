@@ -167,7 +167,7 @@ fn morph(w, from, to) {   // glide a window to a new place and size
   draw_window(w)
   animate(200, fn(t) { let k = core.ease(t), m = fn(i) => from[i] + (to[i] - from[i]) * k
     let r = [m(0), m(1), m(2), m(3)]
-    if w.fx { let p = w.fx.r
+    if w.fx and w.fx.r { let p = w.fx.r
       dmg(p[0] - 44, p[1] - 34, p[2] + 88, p[3] + 96) }
     w.fx = t < 1 ? {kind: "rect", r, a: 1} : null
     dmg(r[0] - 44, r[1] - 34, r[2] + 88, r[3] + 96) })
@@ -1334,4 +1334,27 @@ first_run()
 load_apps()
 on_resize()
 for a in sys.args() { launch(a) }
-loop()
+// A mistake in one place must not close everybody's windows: note it, drop whatever was moving, and go on
+let faults = []
+while true {
+  let r = guard(0, loop)
+  if r.ok { break }
+  print("desktop error: {r.error}\n{r.trace}")
+  let now = time.now()
+  faults = faults.filter(fn(t) => now - t < 10000)
+  faults.push(now)
+  if faults.len() > 20 { core.save()
+    sys.exit(1) }   // the session starts a fresh desktop
+  anims = []
+  menu = null
+  spot = null
+  pad = null
+  expose = null
+  switcher = null
+  center = null
+  mouse.grab = null
+  for w in wins { w.fx = null
+    w.ui.active = null }
+  wins = wins.filter(fn(w) => !w.dead)
+  dmg_all()
+}
