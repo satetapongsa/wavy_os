@@ -196,7 +196,7 @@ static void hread(void) {
 
 // ---------------------------------------------------------------- Wavy API: screen
 static void onsig(int s) { (void)s; quit = 1; }
-static void restore(void) { if (tty >= 0) ioctl(tty, KDSETMODE, KD_TEXT); }
+static void restore(void) { if (tty >= 0) { ioctl(tty, KDSKBMODE, K_UNICODE); ioctl(tty, KDSETMODE, KD_TEXT); } }
 static void newback(void) { if (IS_NULL(backv)) { back = surface_new(W, H); backv = wv_handle(&K_SURFACE, back); wv_keep(backv); } else { free(back->px); wv_bytes -= (size_t)back->w * back->h * 4; back->px = calloc((size_t)W * H, 4); if (!back->px) abort(); back->w = W; back->h = H; back->nstack = 0; back->clip = (Rect){0, 0, W, H}; wv_bytes += (size_t)W * H * 4; } }
 FN(s_open) {
   if (opened) return backv;
@@ -207,7 +207,7 @@ FN(s_open) {
     if (drm < 0) return wv_error("ไม่พบจอภาพ (no display found)");
     int want = -1; if (argc > 1 && IS_NUM(args[0]) && IS_NUM(args[1])) for (int i = 0; i < nmodes; i++) if (modes[i].hdisplay == AS_NUM(args[0]) && modes[i].vdisplay == AS_NUM(args[1])) { want = i; break; }
     if ((want < 0 || !setmode(want)) && !setmode(preferred())) return wv_error("ตั้งค่าจอภาพไม่ได้ (cannot set a display mode): %s", strerror(errno));
-    tty = open("/dev/tty1", O_RDWR | O_CLOEXEC | O_NOCTTY); if (tty >= 0) { ioctl(tty, KDSETMODE, KD_GRAPHICS); atexit(restore); }
+    tty = open("/dev/tty1", O_RDWR | O_CLOEXEC | O_NOCTTY); if (tty >= 0) { ioctl(tty, KDSETMODE, KD_GRAPHICS); ioctl(tty, KDSKBMODE, K_OFF); atexit(restore); } // keys go to the desktop only, never to the console
     setupcursor(); scandev(); lastscan = wv_now();
     uev = socket(AF_NETLINK, SOCK_DGRAM | SOCK_NONBLOCK | SOCK_CLOEXEC, NETLINK_KOBJECT_UEVENT); struct sockaddr_nl a = {.nl_family = AF_NETLINK, .nl_groups = 1}; if (uev >= 0 && bind(uev, (void *)&a, sizeof a)) { close(uev); uev = -1; }
   }

@@ -3,6 +3,9 @@
 #include <ctype.h>
 #include <dirent.h>
 #include <errno.h>
+#include <ifaddrs.h>
+#include <net/if.h>
+#include <netdb.h>
 #include <fcntl.h>
 #include <poll.h>
 #include <pty.h>
@@ -74,6 +77,11 @@ FN(m_stats) { // cpu counters, memory in bytes, uptime
   if ((b = wv_readfile("/proc/net/dev", &n, 1 << 20))) { double rx = 0, tx = 0; char *sv, *l = strtok_r(b, "\n", &sv); while (l) { char *c = strchr(l, ':'); if (c && !strstr(l, "lo:")) { double a[9] = {0}; sscanf(c + 1, "%lf %lf %lf %lf %lf %lf %lf %lf %lf", a, a + 1, a + 2, a + 3, a + 4, a + 5, a + 6, a + 7, a + 8); rx += a[0]; tx += a[8]; } l = strtok_r(NULL, "\n", &sv); } wv_set(m, "net_rx", V_NUM(rx)); wv_set(m, "net_tx", V_NUM(tx)); free(b); }
   return V_OBJ(m);
 }
+FN(m_net) { // address of the first connected network card
+  ObjMap *m = wv_map(); wv_set(m, "up", V_FALSE); wv_set(m, "ip", wv_cstr("")); struct ifaddrs *l; if (getifaddrs(&l)) return V_OBJ(m);
+  for (struct ifaddrs *a = l; a; a = a->ifa_next) { if (!a->ifa_addr || a->ifa_addr->sa_family != AF_INET || a->ifa_flags & IFF_LOOPBACK || !(a->ifa_flags & IFF_RUNNING) || !strncmp(a->ifa_name, "docker", 6) || !strncmp(a->ifa_name, "br-", 3) || !strncmp(a->ifa_name, "veth", 4)) continue; char h[64]; if (getnameinfo(a->ifa_addr, sizeof(struct sockaddr_in), h, sizeof h, NULL, 0, NI_NUMERICHOST)) continue; wv_set(m, "up", V_TRUE); wv_set(m, "ip", wv_cstr(h)); wv_set(m, "name", wv_cstr(a->ifa_name)); break; }
+  freeifaddrs(l); return V_OBJ(m);
+}
 FN(m_procs) {
   ObjList *l = wv_list(); DIR *d = opendir("/proc"); if (!d) return V_OBJ(l); struct dirent *e; long pg = sysconf(_SC_PAGESIZE);
   while ((e = readdir(d))) { if (!isdigit((uint8_t)e->d_name[0])) continue; char p[300]; size_t n; snprintf(p, sizeof p, "/proc/%s/stat", e->d_name); char *b = wv_readfile(p, &n, 8192); if (!b) continue; char *o = strchr(b, '('), *c = strrchr(b, ')'); if (o && c) { unsigned long ut = 0, st = 0; long rss = 0; char state = '?'; sscanf(c + 2, "%c %*d %*d %*d %*d %*d %*u %*u %*u %*u %*u %lu %lu %*d %*d %*d %*d %*d %*d %*u %*u %ld", &state, &ut, &st, &rss); if (rss > 0) { ObjMap *m = wv_map(); wv_set(m, "pid", V_NUM(atoi(e->d_name))); wv_set(m, "name", V_OBJ(wv_str(o + 1, (int)(c - o - 1)))); wv_set(m, "ticks", V_NUM(ut + st)); wv_set(m, "mem", V_NUM((double)rss * pg)); wv_set(m, "state", V_OBJ(wv_str(&state, 1))); wv_push_item(l, V_OBJ(m)); } } free(b); }
@@ -91,7 +99,7 @@ FN(m_stop) { INT(0, pid); return V_BOOL(!kill(pid, 0)); }
 void platform_open(void);
 void sys_open(int argc, char **argv) {
   sargc = argc; sargv = argv; platform_open(); term_open(); K_TERM.free = term_gone; signal(SIGPIPE, SIG_IGN); ObjMap *m = wv_module("sys");
-  wv_def(m, "spawn", p_spawn, 1, 2); wv_def(m, "terminal", p_term, 3, 4); wv_def(m, "stats", m_stats, 0, 0); wv_def(m, "processes", m_procs, 0, 0); wv_def(m, "info", m_info, 0, 0); wv_def(m, "kill", m_kill, 1, 1); wv_def(m, "running", m_stop, 1, 1); wv_def(m, "env", m_env, 1, 1); wv_def(m, "control", m_ctl, 1, 1); wv_def(m, "args", m_args, 0, 0); wv_def(m, "exit", m_exit, 0, 1);
+  wv_def(m, "spawn", p_spawn, 1, 2); wv_def(m, "terminal", p_term, 3, 4); wv_def(m, "stats", m_stats, 0, 0); wv_def(m, "processes", m_procs, 0, 0); wv_def(m, "info", m_info, 0, 0); wv_def(m, "net", m_net, 0, 0); wv_def(m, "kill", m_kill, 1, 1); wv_def(m, "running", m_stop, 1, 1); wv_def(m, "env", m_env, 1, 1); wv_def(m, "control", m_ctl, 1, 1); wv_def(m, "args", m_args, 0, 0); wv_def(m, "exit", m_exit, 0, 1);
   wv_method(&K_PROC, "read", p_read, 0, 0); wv_method(&K_PROC, "done", p_done, 0, 0); wv_method(&K_PROC, "code", p_code, 0, 0); wv_method(&K_PROC, "kill", p_kill, 0, 0); wv_method(&K_PROC, "write", p_write, 1, 1); wv_method(&K_PROC, "close", p_close, 0, 0);
   wv_method(&K_TERM, "update", t_pump, 0, 0); wv_method(&K_TERM, "send", t_send, 1, 1); wv_method(&K_TERM, "close", t_close, 0, 0);
 }
