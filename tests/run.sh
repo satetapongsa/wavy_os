@@ -22,6 +22,16 @@ check 'let a = 1 let b = 2' 'expected a new line'
 check 'let x = {a: 1}
 x.b.c' 'cannot read'
 check 'if true { ' 'at end of file'
+# Output that nobody asked for, from a running or an ended program, must not keep the event loop awake
+cat > /tmp/idle.wv <<'END'
+screen.open()
+let ended = sys.spawn(["echo", "one"]), running = sys.spawn(["sh", "-c", "echo two; sleep 1"]), began = time.now(), turns = 0
+while time.now() - began < 600 { screen.poll(100)
+  turns += 1 }
+print(turns < 30 ? "rested" : "woke {turns} times", ended.read().trim(), ended.done(), running.read().trim(), running.done())
+END
+sleep 2 | WAVY_HEADLESS=300x200 "$WAVY" /tmp/idle.wv > /tmp/got 2>&1
+if grep -q '^rested one true two false' /tmp/got; then echo "ok   event loop rests"; else echo "FAIL event loop rests"; head -3 /tmp/got; fail=1; fi
 # Every example in the language guide must run
 for g in ../docs/*.md; do
   awk '/^```wavy/{n++; f="/tmp/guide" n ".wv"; printf "" > f; on=1; next} /^```/{on=0} on{print > f}' "$g"

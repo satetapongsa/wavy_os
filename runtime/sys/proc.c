@@ -44,6 +44,9 @@ static void pump(Proc *p) {
   for (int i = 0; i < 25 && !(r = waitpid(p->pid, &st, WNOHANG)) && p->fd < 0; i++) usleep(200); // output has ended, so it is about to exit
   if (r == p->pid) { p->dead = true; p->code = WIFEXITED(st) ? WEXITSTATUS(st) : 128 + WTERMSIG(st); }
 }
+void sys_collect(const struct pollfd *f, int n) { // keep the output of programs until it is asked for: a pipe nobody reads would wake the desktop without end
+  for (int i = 0; i < n; i++) if (f[i].revents) for (Proc *q = procs; q; q = q->next) if (q->fd == f[i].fd) { pump(q); break; }
+}
 FN(p_read) { PROC; pump(p); Value v = V_OBJ(wv_str(p->buf ? p->buf : "", (int)p->n)); p->n = 0; return v; } // output so far, then forget it
 FN(p_done) { PROC; pump(p); return V_BOOL(p->dead && p->fd < 0); }
 FN(p_code) { PROC; return p->dead ? V_NUM(p->code) : V_NULL; }

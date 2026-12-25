@@ -846,8 +846,8 @@ fn draw_volume(g) { let s = core.settings, c = core.c, x = floor(SW / 2) - 110, 
 let host_clip = {tool: sys_dir + "/bin/wavy-hostclip", job: null, buf: "", known: ""}
 if fs.exists(host_clip.tool) and fs.exists("/dev/vboxuser") { host_clip.job = sys.spawn([host_clip.tool], core.home) }
 fn share_clipboard() { let h = host_clip
+  h.buf += h.job.read()   // also while locked: output that waits would wake the loop without end
   if lock { return null }
-  h.buf += h.job.read()
   while h.buf != "" { let k = h.buf.bfind("\n"), n = k < 0 ? null : num(h.buf.bsub(0, k).sub(5))
     if k < 0 { break }
     if n == null { h.buf = ""
