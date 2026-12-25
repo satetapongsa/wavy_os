@@ -62,7 +62,8 @@ static Line *shape(const char *s, int len, double size, int weight) { // weight 
     hb_feature_t nolig = {HB_TAG('c', 'a', 'l', 't'), 0, 0, (unsigned)-1}; hb_shape(f->hb, buf, &nolig, mono ? 1 : 0);
     unsigned n; hb_glyph_info_t *gi = hb_buffer_get_glyph_infos(buf, &n); hb_glyph_position_t *gp = hb_buffer_get_glyph_positions(buf, &n);
     if (l->n + (int)n > cap) { cap = (l->n + n) * 2; l->p = realloc(l->p, cap * sizeof(Pos)); if (!l->p) abort(); }
-    for (unsigned k = 0; k < n; k++) { l->p[l->n++] = (Pos){gi[k].codepoint, sc, x + gp[k].x_offset / 64.f, gp[k].y_offset / 64.f, gi[k].cluster}; x += gp[k].x_advance / 64.f; }
+    for (unsigned k = 0; k < n; k++) { if (s[gi[k].cluster] == '\t') { gi[k].codepoint = FT_Get_Char_Index(f->ft, ' '); gp[k].x_offset = gp[k].y_offset = 0; gp[k].x_advance = 4 * hb_font_get_glyph_h_advance(f->hb, gi[k].codepoint); } // a tab is four spaces wide
+      l->p[l->n++] = (Pos){gi[k].codepoint, sc, x + gp[k].x_offset / 64.f, gp[k].y_offset / 64.f, gi[k].cluster}; x += gp[k].x_advance / 64.f; }
     i = j;
   }
   l->width = x; return l;
