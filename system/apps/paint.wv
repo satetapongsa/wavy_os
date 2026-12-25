@@ -1,0 +1,68 @@
+use core
+use icons
+let app = {id: "paint", name: "วาดรูป", name_en: "Paint", w: 860, h: 580, min_w: 560, min_h: 400}
+let tr = core.tr
+let colors = [0x1c1d21, 0x7b8494, 0xffffff, 0xf4453a, 0xf7941d, 0xf5cf0a, 0x34b858, 0x12a5a8, 0x0a7aff, 0x8e5cf7, 0xf0529c, 0x8a5a3c]
+type Paint {
+  fn init(win) { self.win = win
+    self.cw = 1200
+    self.ch = 800
+    self.pic = gfx.surface(self.cw, self.ch)
+    self.pic.fill(0, 0, self.cw, self.ch, 0xffffff)
+    self.color = 8
+    self.size = 0.18
+    self.tool = 0
+    self.last = null
+    self.undo = [] }
+  fn snapshot() { let s = gfx.surface(self.cw, self.ch)
+    s.image(self.pic, 0, 0)
+    self.undo.push(s)
+    if self.undo.len() > 12 { self.undo.remove_at(0) } }
+  fn back() { if self.undo.len() > 0 { self.pic = self.undo.pop() } }
+  fn save() { let d = core.home + "/Pictures", n = core.free_name(d, tr("ภาพวาด.png", "drawing.png"))
+    if self.pic.save(core.join(d, n)) { core.hooks.notify(tr("บันทึกแล้ว", "Saved"), "Pictures/" + n, "paint") } else { core.hooks.notify(tr("บันทึกไม่ได้", "Could not save"), n, "paint") } }
+  fn key(e) { if e.ctrl or e.cmd { if e.key == "z" { self.back()
+        return true }
+      if e.key == "s" { self.save()
+        return true } }
+    return false }
+  fn menus() => [{title: tr("ภาพ", "Image"), items: [{label: tr("บันทึกลงรูปภาพ", "Save to Pictures"), key: "Ctrl S", action: fn() { self.save() }}, {label: tr("เลิกทำ", "Undo"), key: "Ctrl Z", action: fn() { self.back() }}, {sep: true}, {label: tr("ล้างทั้งหมด", "Clear"), action: fn() { self.snapshot()
+          self.pic.fill(0, 0, self.cw, self.ch, 0xffffff) }}]}]
+  fn draw(u) {
+    let g = u.g, c = core.c, w = u.w, h = u.h, top = 40, e = u.ev, sz = 2 + self.size * self.size * 90
+    g.fill(0, 0, w, h, core.settings.dark ? 0x141519 : 0xdfe2e8)
+    let vw = w, vh = h - top - 54, k = min((vw - 32) / self.cw, (vh - 32) / self.ch), pw = floor(self.cw * k), ph = floor(self.ch * k), x = floor((vw - pw) / 2), y = floor(top + (vh - ph) / 2)
+    let p = [(u.mx - x) / k, (u.my - y) / k]
+    if e and e.type == "down" and e.button == 0 and u.inside(x, y, pw, ph) { e.used = true
+      u.active = "pen"
+      self.snapshot()
+      self.last = p
+      self.pic.circle(p[0], p[1], sz / 2, self.tool == 1 ? 0xffffff : colors[self.color]) }
+    if u.active == "pen" and e and e.type == "move" and self.last {
+      let col = self.tool == 1 ? 0xffffff : colors[self.color], q = self.last
+      self.pic.line(q[0], q[1], p[0], p[1], sz, col)
+      self.last = p }
+    if e and e.type == "up" { self.last = null }
+    g.shadow(x, y + 4, pw, ph, 3, 16, 0.25)
+    g.image(self.pic, x, y, pw, ph)
+    if u.inside(x, y, pw, ph) { g.border(u.mx - sz * k / 2, u.my - sz * k / 2, max(3, sz * k), max(3, sz * k), sz * k / 2, 1, 0x90000000) }
+    u.titlebar(self.win.title)
+    if u.icon_button(w - 40, 6, 28, "save") { self.save() }
+    if u.icon_button(w - 72, 6, 28, "undo", self.undo.len() > 0) { self.back() }
+    let by = h - 54
+    g.fill(0, by, w, 54, c.bar)
+    g.fill(0, by, w, 1, c.line)
+    self.tool = u.segments(14, by + 13, 130, 28, [tr("พู่กัน", "Brush"), tr("ยางลบ", "Eraser")], self.tool)
+    self.size = u.slider(168, by + 15, 100, self.size, "size")
+    for i, col in colors { let cx = 306 + i * 30
+      if u.hit(cx - 13, by + 14, 26, 26) { self.color = i
+        self.tool = 0 }
+      if self.color == i and self.tool == 0 { g.circle(cx, by + 27, 13, c.accent)
+        g.circle(cx, by + 27, 11.2, c.bar) }
+      g.circle(cx, by + 27, 9.5, 0x40000000)
+      g.circle(cx, by + 27, 9, col) }
+    if u.active == "pen" { u.win.dirty = true }
+    self.wants_move = true
+  }
+}
+fn start(win, arg) => Paint(win)

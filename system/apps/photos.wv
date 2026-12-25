@@ -1,0 +1,76 @@
+use core
+use icons
+let app = {id: "photos", name: "รูปภาพ", name_en: "Photos", w: 860, h: 560, min_w: 420, min_h: 300}
+let tr = core.tr, kinds = ["png", "jpg", "jpeg", "gif", "bmp"]
+type Photos {
+  fn init(win, path) {
+    self.win = win
+    self.thumbs = {}
+    self.scroll = {y: 0}
+    self.dir = core.home + "/Pictures"
+    self.img = null
+    self.live = true
+    self.scan()
+    if path { self.open(path) }
+  }
+  fn scan() { self.list = (fs.list(self.dir) ?? []).filter(fn(n) => kinds.has(core.ext(n)) and !n.starts(".")).sort().map(fn(n) => core.join(self.dir, n)) }
+  fn open(p) { self.dir = core.dir_name(p)
+    self.scan()
+    self.view(p) }
+  fn view(p) { self.img = gfx.load(p)
+    self.path = p
+    if !self.img { core.hooks.notify(tr("เปิดรูปไม่ได้", "Cannot open this picture"), core.base_name(p), "photos") }
+    self.win.set_title(self.img ? core.base_name(p) : tr("รูปภาพ", "Photos")) }
+  fn step(n) { let i = self.list.index(self.path)
+    if self.list.len() > 0 { self.view(self.list[(max(i, 0) + n + self.list.len()) % self.list.len()]) } }
+  fn tick(now) {   // make one thumbnail per frame so the window stays responsive
+    if self.img { return false }
+    for p in self.list { if !self.thumbs.has(p) { let i = gfx.load(p), t = null
+        if i { t = gfx.surface(180, 130)
+          let k = max(180 / i.w(), 130 / i.h())
+          t.image(i, floor((180 - i.w() * k) / 2), floor((130 - i.h() * k) / 2), i.w() * k, i.h() * k) }
+        self.thumbs[p] = t
+        return true } }
+    return false }
+  fn key(e) { if !self.img { return false }
+    match e.key { "left" => { self.step(-1)
+        return true }
+      "right" => { self.step(1)
+        return true }
+      "esc" => { self.img = null
+        self.scan()
+        self.win.set_title(tr("รูปภาพ", "Photos"))
+        return true } }
+    return false }
+  fn draw(u) {
+    let g = u.g, c = core.c, w = u.w, h = u.h
+    g.fill(0, 0, w, h, self.img ? (core.settings.dark ? 0x141519 : 0xe9ebef) : c.bg)
+    u.titlebar(self.win.title, 44)
+    if self.img {
+      let i = self.img, k = min(1, (w - 40) / i.w(), (h - 84) / i.h()), iw = floor(i.w() * k), ih = floor(i.h() * k), x = floor((w - iw) / 2), y = floor(44 + (h - 44 - ih) / 2)
+      g.shadow(x, y + 5, iw, ih, 4, 16, 0.3)
+      g.image(i, x, y, iw, ih, 1, 4)
+      if u.icon_button(84, 8, 28, "grid") { self.img = null
+        self.scan()
+        self.win.set_title(tr("รูปภาพ", "Photos"))
+        return u.redraw() }
+      if u.icon_button(w - 74, 8, 28, "back") { self.step(-1) }
+      if u.icon_button(w - 44, 8, 28, "forward") { self.step(1) }
+      if u.button(w - 226, 8, 144, 28, tr("ใช้เป็นภาพพื้นหลัง", "Set as Wallpaper")) { core.settings.picture = self.path
+        core.hooks.apply() }
+      return null }
+    let n = self.list.len(), cols = max(1, floor((w - 20) / 196)), pad = floor((w - cols * 196) / 2) + 8
+    if n == 0 { icons.glyph(g, "picture", w / 2 - 30, h / 2 - 60, 60, c.text3, 1.1)
+      u.text(w / 2, h / 2 + 20, tr("ยังไม่มีรูป กดปุ่ม Print Screen เพื่อถ่ายหน้าจอ", "No pictures yet. Press Print Screen to take one."), 14, c.text2, 400, 1)
+      return null }
+    u.scroll(self.scroll, 0, 44, w, h - 44, ceil(n / cols) * 168 + 20)
+    for i, p in self.list { let x = pad + (i % cols) * 196, y = 58 + floor(i / cols) * 168 - self.scroll.y, t = self.thumbs[p]
+      if u.hit(x, y, 180, 130) { self.view(p)
+        u.redraw() }
+      if t { g.image(t, x, y, 180, 130, 1, 8) } else { g.rect(x, y, 180, 130, 8, c.card) }
+      if u.hov { g.border(x - 2, y - 2, 184, 134, 10, 3, c.accent) }
+      g.text(x + 90, y + 144, gfx.fit(core.base_name(p), 176, 12), 12, c.text2, 400, 1) }
+    u.end_scroll(self.scroll)
+  }
+}
+fn start(win, arg) => Photos(win, type_of(arg) == "string" ? arg : null)
