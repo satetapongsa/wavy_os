@@ -1,0 +1,13 @@
+#!/bin/sh
+# Gives a network card its address. Called with: CARD CONNECTED|DISCONNECTED|RENEW
+card=$1; case $card in ""|*[!a-zA-Z0-9]*) exit 1;; esac
+pid=/run/udhcpc.$card.pid
+stop() { [ -f "$pid" ] && kill "$(cat "$pid")" 2>/dev/null; rm -f "$pid"; ip addr flush dev "$card" 2>/dev/null; }
+# the wire comes first; Wi-Fi is used when there is no wire
+start() { [ "$card" = eth0 ] && metric=100 || metric=600; IF_METRIC=$metric udhcpc -b -R -S -t 5 -T 2 -A 5 -x hostname:"$(hostname)" -p "$pid" -i "$card" >/dev/null 2>&1; }
+case $2 in
+CONNECTED) stop; start;;
+DISCONNECTED) stop; [ -f /run/udhcpc.eth0.pid ] && kill -USR1 "$(cat /run/udhcpc.eth0.pid)" 2>/dev/null;; # back to the name servers of the wire
+RENEW) ip link set "$card" up; stop; pkill -f "udhcpc.*-i $card" ; start;;
+esac
+exit 0

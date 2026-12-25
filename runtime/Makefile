@@ -10,9 +10,9 @@ PKG = pkg-config $(if $(findstring static,$(LDMODE)),--static)
 OBJ = $(SRC:%.c=$(OUT)/%.o)
 $(OUT)/wavy: $(OBJ)
 	$(CC) $(LDMODE) -Wl,-z,relro,-z,now -o $@ $(OBJ) $(shell $(PKG) --libs freetype2 harfbuzz) $(LIBS) -lm
-$(OUT)/wavy-session: session.c
+$(OUT)/wavy-session: session.c wifi.c wifi.h
 	@mkdir -p $(OUT)
-	$(CC) $(CFLAGS) -static-pie -Wl,-z,relro,-z,now -o $@ $<
+	$(CC) $(CFLAGS) -static-pie -Wl,-z,relro,-z,now -o $@ session.c wifi.c
 $(OUT)/%.o: %.c lang/wavy.h gfx/gfx.h sys/term.h
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -c $< -o $@

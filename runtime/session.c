@@ -1,5 +1,5 @@
 // wavy-session: starts the desktop as the normal user on the first console, restarts it if it
-// ever stops, accepts two words ("poweroff", "reboot") from it, and checks and changes the password of the
+// ever stops, accepts two words ("poweroff", "reboot") from it, looks after Wi-Fi, and checks and changes the password of the
 // desktop user. Runs as root, so it stays small.
 #include <errno.h>
 #include <fcntl.h>
@@ -22,6 +22,7 @@
 #include <termios.h>
 #include <time.h>
 #include <unistd.h>
+#include "wifi.h"
 
 #define CTL "/run/wavy.ctl"
 #define LOG "/var/log/wavy.log"
@@ -74,12 +75,13 @@ static bool set_password(const char *pw) {
 }
 static void serve(void) { // one request from the desktop: words that end in a zero byte
   char b[513]; ssize_t n = recv(wire, b, 512, MSG_DONTWAIT); if (n == 0) { close(wire); wire = -1; } if (n <= 0) return; b[n] = 0;
-  const char *w[3] = {b, "", ""}; int c = 1; for (ssize_t i = 0; i < n - 1 && c < 3; i++) if (!b[i]) w[c++] = b + i + 1;
+  const char *w[4] = {b, "", "", ""}; int c = 1; for (ssize_t i = 0; i < n - 1 && c < 4; i++) if (!b[i]) w[c++] = b + i + 1;
   const char *a = "no";
   if (!strcmp(w[0], "state")) a = has_password() ? "password" : "open";
   else if (!strcmp(w[0], "enter")) a = check(w[1]) ? "yes" : "no";
   else if (!strcmp(w[0], "change")) a = check(w[1]) && set_password(w[2]) ? "changed" : "refused";
   else if (!strcmp(w[0], "logout")) { greet = true; a = "bye"; }
+  else if (!strcmp(w[0], "net")) { static char big[16000]; size_t k = wifi_ask(w[1], w[2], w[3], big, sizeof big); explicit_bzero(b, sizeof b); if (send(wire, big, k, MSG_NOSIGNAL | MSG_DONTWAIT) < 0) {} return; }
   explicit_bzero(b, sizeof b); if (send(wire, a, strlen(a), MSG_NOSIGNAL | MSG_DONTWAIT) < 0) {}
 }
 
@@ -130,7 +132,8 @@ int main(void) {
     for (;;) {
       int status; pid_t p = waitpid(-1, &status, WNOHANG);
       if (p == child) { char m[80]; if (WIFSIGNALED(status)) snprintf(m, sizeof m, "session ended by signal %d", WTERMSIG(status)); else snprintf(m, sizeof m, "session ended with code %d", WEXITSTATUS(status)); say(m); break; }
-      if (p > 0) continue;
+      if (p > 0) { wifi_ended(p); continue; }
+      static double looked; if (now() - looked > 2) { looked = now(); wifi_watch(); }
       struct pollfd f[2] = {{ctl, POLLIN, 0}, {wire, POLLIN, 0}}; poll(f, 2, 1000); if (wire >= 0 && f[1].revents) serve(); // the timeout also covers a child that ended just before the call
       char c; while (ctl >= 0 && read(ctl, &c, 1) == 1) {
         if (c != '\n') { if (len < sizeof line - 1) line[len++] = c; else len = sizeof line - 1, longline = true; continue; } // too long: ignored up to the end of the line
