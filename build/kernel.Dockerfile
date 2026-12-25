@@ -10,8 +10,7 @@ RUN curl -fsSLO https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-${KVER}.tar.x
 WORKDIR /src/linux
 COPY kernel/wavy.config /src/wavy.config
 RUN make x86_64_defconfig && ./scripts/kconfig/merge_config.sh -m .config /src/wavy.config && make olddefconfig \
- && for k in DRM_VMWGFX DRM_VBOXVIDEO VBOXGUEST DRM_SIMPLEDRM EXT4_FS E1000 INPUT_EVDEV USB_HID SATA_AHCI RD_ZSTD ISO9660_FS VFAT_FS; do \
-      grep -q "^CONFIG_$k=y" .config && echo "ok $k" || echo "MISSING $k"; done
+ && grep -oE '^CONFIG_[A-Z0-9_]+=y' /src/wavy.config | while read -r k; do grep -qx "$k" .config || echo "MISSING $k"; done
 RUN KBUILD_BUILD_USER=wavy KBUILD_BUILD_HOST=wavy-os make -j"$(nproc)" bzImage 2>&1 | tail -5 && test -f arch/x86/boot/bzImage
 
 FROM scratch
