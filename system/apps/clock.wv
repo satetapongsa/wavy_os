@@ -1,0 +1,69 @@
+use core
+let app = {id: "clock", name: "นาฬิกา", name_en: "Clock", w: 460, h: 440, fixed: true, single: true}
+let tr = core.tr
+let cities = [["กรุงเทพฯ", "Bangkok", 7], ["โตเกียว", "Tokyo", 9], ["ลอนดอน (UTC)", "London (UTC)", 0], ["นิวยอร์ก (UTC−5)", "New York (UTC−5)", -5], ["ดูไบ", "Dubai", 4]]
+type Clock {
+  fn init(win) { self.win = win
+    self.tab = 0
+    self.live = true
+    self.sec = -1
+    self.run = null
+    self.kept = 0
+    self.laps = []
+    self.end = null
+    self.left = 300 }
+  fn tick(now) {
+    if self.end and now >= self.end { self.end = null
+      self.left = 300
+      core.hooks.notify(tr("หมดเวลา", "Time is up"), tr("ตัวจับเวลาครบแล้ว", "Your timer has finished"), "clock")
+      return true }
+    if self.tab == 1 and self.run { return true }
+    let s = floor(now / 200)
+    if s != self.sec { self.sec = s
+      return true }
+    return false }
+  fn watch() => self.kept + (self.run ? time.now() - self.run : 0)
+  fn fmt(ms, cs) { let s = floor(ms / 1000), t = "{core.two(floor(s / 60))}:{core.two(s % 60)}"
+    return cs ? t + ".{core.two(floor(ms / 10) % 100)}" : t }
+  fn draw(u) {
+    let g = u.g, c = core.c, w = u.w
+    g.fill(0, 0, w, u.h, c.bg)
+    u.titlebar("", 40)
+    self.tab = u.segments(w / 2 - 140, 7, 280, 26, [tr("นาฬิกาโลก", "World"), tr("จับเวลา", "Stopwatch"), tr("นับถอยหลัง", "Timer")], self.tab)
+    if self.tab == 0 {
+      let d = core.local_date(), cx = 112, cy = 150, r = 82
+      g.circle(cx, cy, r + 3, c.line)
+      g.circle(cx, cy, r, c.card)
+      fn hand(turn, len, wd, col) { let a = (turn - 0.25) * 2 * math.pi
+        g.line(cx, cy, cx + math.cos(a) * len, cy + math.sin(a) * len, wd, col) }
+      for i in 0..60 { let a = i / 60 * 2 * math.pi, big = i % 5 == 0, p = r - 6, q = r - (big ? 14 : 9)
+        g.line(cx + math.cos(a) * q, cy + math.sin(a) * q, cx + math.cos(a) * p, cy + math.sin(a) * p, big ? 2.2 : 1, big ? c.text : c.text3) }
+      hand((d.hour % 12 + d.min / 60) / 12, 42, 5, c.text)
+      hand((d.min + d.sec / 60) / 60, 62, 3.4, c.text)
+      hand(d.sec / 60, 68, 1.6, c.orange)
+      g.circle(cx, cy, 4.5, c.orange)
+      g.text(218, 128, core.clock_text(d, true), 34, c.text, 600)
+      g.text(218, 164, "{core.day_name(d.weekday)} {d.day} {core.month_name(d.month)} {core.settings.lang == "th" ? d.year + 543 : d.year}", 14, c.text2)
+      for i, q in cities { let y = 254 + i * 36, t = time.date(time.unix(), q[2])
+        g.fill(24, y, w - 48, 1, c.line)
+        g.text(24, y + 18, tr(q[0], q[1]), 14, c.text)
+        g.text(w - 24, y + 18, core.clock_text(t), 16, c.text, 600, 2) }
+    } else if self.tab == 1 {
+      g.text(w / 2, 116, self.fmt(self.watch(), true), 56, c.text, 400, 1)
+      if u.button(w / 2 - 114, 170, 104, 34, self.run ? tr("รอบ", "Lap") : tr("ล้าง", "Reset")) { if self.run { self.laps.insert(0, self.watch()) } else { self.kept = 0
+          self.laps = [] } }
+      if u.button(w / 2 + 10, 170, 104, 34, self.run ? tr("หยุด", "Stop") : tr("เริ่ม", "Start"), self.run ? "danger" : "primary") { if self.run { self.kept = self.watch()
+          self.run = null } else { self.run = time.now() } }
+      for i, l in self.laps.slice(0, 6) { let y = 224 + i * 34, prev = self.laps.len() > i + 1 ? self.laps[i + 1] : 0
+        g.fill(40, y, w - 80, 1, c.line)
+        g.text(40, y + 17, tr("รอบที่ {self.laps.len() - i}", "Lap {self.laps.len() - i}"), 13.5, c.text2)
+        g.text(w - 40, y + 17, self.fmt(l - prev, true), 14, c.text, 500, 2) }
+    } else {
+      let left = self.end ? (self.end - time.now()) / 1000 : self.left
+      g.text(w / 2, 150, self.fmt(max(0, ceil(left)) * 1000, false), 64, c.text, 400, 1)
+      if !self.end { for i, m in [1, 5, 10, 25] { if u.button(w / 2 - 190 + i * 97, 212, 88, 32, tr("{m} นาที", "{m} min")) { self.left = m * 60 } } }
+      if u.button(w / 2 - 60, 268, 120, 36, self.end ? tr("ยกเลิก", "Cancel") : tr("เริ่ม", "Start"), self.end ? "danger" : "primary") { self.end = self.end ? null : time.now() + self.left * 1000 }
+    }
+  }
+}
+fn start(win, arg) => Clock(win)

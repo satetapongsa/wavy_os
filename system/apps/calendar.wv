@@ -1,0 +1,78 @@
+use core
+use icons
+use ui as uilib
+let app = {id: "calendar", name: "ปฏิทิน", name_en: "Calendar", w: 820, h: 560, min_w: 620, min_h: 420, single: true}
+let tr = core.tr, FILE = core.home + "/.config/calendar.json"
+type Calendar {
+  fn init(win) {
+    self.win = win
+    let d = core.local_date()
+    self.y = d.year
+    self.m = d.month
+    self.sel = [d.year, d.month, d.day]
+    self.events = json.parse(fs.read(FILE) ?? "") ?? {}
+    self.field = uilib.field_state()
+    self.interval = 30000
+  }
+  fn tick(now) => true
+  fn key_of(y, m, d) => "{y}-{core.two(m)}-{core.two(d)}"
+  fn step(n) { self.m += n
+    if self.m < 1 { self.m = 12
+      self.y -= 1 }
+    if self.m > 12 { self.m = 1
+      self.y += 1 } }
+  fn save() { if !fs.write(FILE, json.str(self.events)) { core.hooks.notify(tr("บันทึกไม่ได้", "Could not save"), fs.error(), "calendar") } }
+  fn draw(u) {
+    let g = u.g, c = core.c, w = u.w, h = u.h, pw = 230, gw = w - pw, now = core.local_date()
+    g.fill(0, 0, w, h, c.bg)
+    g.text(90, 32, core.month_name(self.m), 22, c.text, 700)
+    if gw > 330 { g.text(98 + gfx.measure(core.month_name(self.m), 22, 700), 32, core.settings.lang == "th" ? self.y + 543 : self.y, 22, c.text2, 400) }
+    if u.icon_button(gw - 44, 18, 28, "forward") { self.step(1) }
+    if u.button(gw - 112, 18, 66, 28, tr("วันนี้", "Today")) { self.y = now.year
+      self.m = now.month
+      self.sel = [now.year, now.month, now.day] }
+    if u.icon_button(gw - 142, 18, 28, "back") { self.step(-1) }
+    let cw = gw / 7, top = 86, ch = (h - top) / 6, first = time.make(self.y, self.m, 1), wd = time.date(first).weekday
+    for i in 0..7 { g.text((i + 1) * cw - 10, 70, core.day_name(i), 12, i == 0 or i == 6 ? c.text3 : c.text2, 600, 2) }
+    for i in 0..42 {
+      let d = time.date(first + (i - wd) * 86400), x = (i % 7) * cw, y = top + floor(i / 7) * ch, mine = d.month == self.m, today = d.year == now.year and d.month == now.month and d.day == now.day, k = self.key_of(d.year, d.month, d.day)
+      if u.hit(x, y, cw, ch) { self.sel = [d.year, d.month, d.day]
+        if !mine { self.y = d.year
+          self.m = d.month }
+        u.redraw() }
+      if k == self.key_of(self.sel[0], self.sel[1], self.sel[2]) { g.fill(x, y, cw, ch, c.accent_soft) } else if u.hov { g.fill(x, y, cw, ch, c.hover) }
+      g.fill(x, y, cw, 1, c.line)
+      if i % 7 > 0 { g.fill(x, y, 1, ch, c.line) }
+      if today { g.circle(x + cw - 18, y + 17, 12.5, c.red) }
+      g.text(x + cw - 18, y + 17, d.day, 13.5, today ? 0xffffff : mine ? c.text : c.text3, today ? 700 : 400, 1)
+      let ev = self.events[k] ?? []
+      for n, t in ev { let ey = y + 34 + n * 19
+        if ey + 18 > y + ch { break }
+        g.rect(x + 4, ey, cw - 8, 17, 4, gfx.alpha(c.accent, 0.22))
+        g.text(x + 9, ey + 8.5, gfx.fit(str(t), cw - 18, 11), 11, c.text) } }
+    g.fill(gw, 0, pw, h, c.side)
+    g.fill(gw, 0, 1, h, c.line)
+    let s = self.sel, sd = time.date(time.make(s[0], s[1], s[2])), k = self.key_of(s[0], s[1], s[2]), ev = self.events[k] ?? []
+    g.text(gw + 18, 36, s[2], 34, c.text, 700)
+    g.text(gw + 26 + gfx.measure(str(s[2]), 34, 700), 28, core.day_name(sd.weekday), 13, c.text2, 600)
+    g.text(gw + 26 + gfx.measure(str(s[2]), 34, 700), 46, core.month_name(s[1]), 13, c.text2)
+    if u.field(self.field, gw + 14, 74, pw - 28, 30, tr("เพิ่มรายการ แล้วกด Enter", "Add an event, press Enter")) == "enter" and self.field.text.trim() != "" {
+      ev = ev.copy().push(self.field.text.trim())
+      self.events[k] = ev
+      self.field.text = ""
+      self.save()
+      u.redraw() }
+    let gone = null
+    for i, t in ev { let y = 118 + i * 38
+      g.rect(gw + 14, y, pw - 28, 32, 8, c.bg)
+      g.rect(gw + 14, y + 6, 3, 20, 1.5, c.accent)
+      g.text(gw + 26, y + 16, gfx.fit(str(t), pw - 78, 13), 13, c.text)
+      if u.icon_button(gw + pw - 42, y + 4, 24, "close") { gone = i } }
+    if gone != null { ev.remove_at(gone)
+      if ev.len() == 0 { self.events.remove(k) }
+      self.save()
+      u.redraw() }
+    if ev.len() == 0 { g.text(gw + pw / 2, 142, tr("ไม่มีรายการ", "No events"), 13, c.text3, 400, 1) }
+  }
+}
+fn start(win, arg) => Calendar(win)

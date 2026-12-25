@@ -1,0 +1,91 @@
+use core
+use icons
+use ui as uilib
+use editor
+let app = {id: "notes", name: "โน้ต", name_en: "Notes", w: 780, h: 500, min_w: 480, min_h: 300, single: true}
+let tr = core.tr, DIR = core.home + "/Documents/Notes"
+type Notes {
+  fn init(win) {
+    self.win = win
+    self.interval = 700
+    self.scroll = {y: 0}
+    self.find = uilib.field_state()
+    self.at = null
+    self.own_new = true
+    if !fs.exists(DIR) { fs.mkdir(DIR) }
+    self.scan()
+    if self.all.len() == 0 { self.write_new(tr("ยินดีต้อนรับสู่โน้ต\nจดอะไรก็ได้ ระบบบันทึกให้เองทุกครั้งที่หยุดพิมพ์", "Welcome to Notes\nWrite anything. It saves by itself whenever you pause.")) }
+    self.show(self.all[0])
+  }
+  fn scan() {
+    let l = []
+    for n in fs.list(DIR) ?? [] { if n.ends(".txt") and !n.starts(".") { let p = core.join(DIR, n), t = fs.read(p) ?? ""
+        l.push({path: p, text: t, time: (fs.stat(p) ?? {time: 0}).time}) } }
+    self.all = l.sort(fn(a, b) => b.time - a.time)
+  }
+  fn write_new(t) { let i = floor(time.unix()), p = DIR + "/note-{i}.txt"
+    while fs.exists(p) { i += 1
+      p = DIR + "/note-{i}.txt" }
+    fs.write(p, t)
+    self.scan()
+    for n in self.all { if n.path == p { return n } } }
+  fn show(n) { self.flush()
+    self.at = n
+    self.ed = editor.Editor(n.text, {wrap: true, size: 15})
+    self.saved = 0
+    self.seen = 0 }
+  fn flush() { if self.at and self.ed and self.ed.version != self.saved {
+      let t = self.ed.text()
+      if fs.write(self.at.path, t) { self.saved = self.ed.version
+        self.at.text = t
+        self.at.time = time.unix()
+        self.all.remove(self.at)
+        self.all.insert(0, self.at) } else { core.hooks.notify(tr("บันทึกโน้ตไม่ได้", "Could not save the note"), fs.error(), "notes") } } }
+  fn tick(now) { let v = self.ed.version, idle = v == self.seen
+    self.seen = v
+    if idle and v != self.saved { self.flush()
+      return true }
+    return false }
+  fn closing() { self.flush() }
+  fn add() { self.find.text = ""
+    self.show(self.write_new(""))
+    self.win.ui.focus = self.ed }
+  fn drop() { let n = self.at
+    self.at = null
+    core.hooks.move_to_trash([n.path])
+    self.scan()
+    if self.all.len() == 0 { self.write_new("") }
+    self.show(self.all[0]) }
+  fn key(e) { if (e.ctrl or e.cmd) and e.key == "n" { self.add()
+      return true }
+    return false }
+  fn menus() => [{title: tr("โน้ต", "Note"), items: [{label: tr("โน้ตใหม่", "New Note"), key: "Ctrl N", action: fn() { self.add() }}, {label: tr("ลบโน้ตนี้", "Delete Note"), action: fn() { self.drop() }}]}]
+  fn draw(u) {
+    let g = u.g, c = core.c, w = u.w, h = u.h, sw = 232
+    g.fill(0, 0, sw, h, c.side)
+    g.fill(sw, 0, w - sw, h, c.bg)
+    if u.icon_button(sw - 38, 7, 28, "edit", true, c.orange) { self.add() }
+    u.field(self.find, 10, 46, sw - 20, 28, tr("ค้นหาโน้ต", "Search notes"), {glyph: "search"})
+    let q = self.find.text.lower(), l = self.all.filter(fn(n) => q == "" or n.text.lower().has(q)), pick = null
+    u.scroll(self.scroll, 0, 82, sw, h - 82, l.len() * 62 + 10)
+    for i, n in l { let y = 84 + i * 62 - self.scroll.y, on = n == self.at
+      if u.hit(8, y, sw - 16, 58) { pick = n }
+      if on { g.rect(8, y, sw - 16, 58, 8, core.settings.dark ? 0x40f5b90a : 0x60ffd84d) } else if u.hov { g.rect(8, y, sw - 16, 58, 8, c.hover) }
+      let src = on ? self.ed.lines : n.text.split("\n"), first = "", second = ""
+      for t in src { if t.trim() != "" { if first == "" { first = t.trim() } else { second = t.trim()
+            break } } }
+      let d = core.local_date(n.time), now = core.local_date(), day = d.day == now.day and d.month == now.month ? core.clock_text(d) : "{d.day}/{d.month}/{d.year % 100}"
+      g.text(18, y + 19, gfx.fit(first == "" ? tr("โน้ตใหม่", "New Note") : first.sub(0, 80), sw - 38, 13.5, 600), 13.5, c.text, 600)
+      let a = g.text(18, y + 40, day, 12, c.text2)
+      g.text(26 + a, y + 40, gfx.fit(second.sub(0, 80), sw - 48 - a, 12), 12, c.text3) }
+    u.end_scroll(self.scroll)
+    if pick and pick != self.at { self.show(pick)
+      u.redraw() }
+    g.fill(sw, 0, 1, h, c.line)
+    if u.icon_button(w - 40, 7, 28, "trash") { self.drop() }
+    let d = core.local_date(self.at.time)
+    g.text(sw + (w - sw) / 2, 20, "{d.day} {core.month_name(d.month)} {core.settings.lang == "th" ? d.year + 543 : d.year} {core.clock_text(d)}", 12, c.text3, 400, 1)
+    self.ed.draw(u, sw + 12, 42, w - sw - 14, h - 44)
+  }
+}
+fn start(win, arg) => Notes(win)
