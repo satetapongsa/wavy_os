@@ -1,36 +1,9 @@
-// Multi-line text editor used by Notes and Studio.
+// Multi-line text editor used by Notes, Studio and Code.
 use core
 use ui
-
-let words = "let fn if else while for in return true false null and or not break continue type try catch throw use as match self super ให้ งาน ถ้า ไม่งั้น ขณะที่ วน ใน คืนค่า จริง เท็จ ว่าง และ หรือ ไม่ หยุด ข้าม แบบ ลอง ดักจับ โยน ใช้ เป็น เทียบ ตัวเอง ตัวแม่".split()
-let keywords = {}
-for w in words { keywords[w] = true }
+use syntax as sx
 
 fn colors() => core.settings.dark ? {kw: 0xc792ea, str: 0xa5d6a0, num: 0xf7a56b, com: 0x6f7684, call: 0x6cb6ff, txt: 0xe4e6eb} : {kw: 0x9b2fbf, str: 0x2a8a3e, num: 0xc4560f, com: 0x8d939e, call: 0x1f6fd0, txt: 0x22242a}
-// split a line into [start, end, colour name]
-fn highlight(s) {
-  let out = [], ch = s.chars(), n = ch.len(), i = 0
-  fn word(c) => c == "_" or (c >= "a" and c <= "z") or (c >= "A" and c <= "Z") or (c >= "0" and c <= "9") or ord(c) >= 0x80
-  while i < n {
-    let c = ch[i], a = i
-    if c == "#" or (c == "/" and i + 1 < n and ch[i + 1] == "/") { out.push([a, n, "com"])
-      return out }
-    if c == "\"" or c == "'" { i += 1
-      while i < n and ch[i] != c { i += ch[i] == "\\" ? 2 : 1 }
-      i = min(n, i + 1)
-      out.push([a, i, "str"]) }
-    else if c >= "0" and c <= "9" { while i < n and (word(ch[i]) or ch[i] == ".") { i += 1 }
-      out.push([a, i, "num"]) }
-    else if word(c) { while i < n and word(ch[i]) { i += 1 }
-      let w = ch.slice(a, i).join()
-      out.push([a, i, keywords.has(w) ? "kw" : i < n and ch[i] == "(" ? "call" : "txt"]) }
-    else { while i < n and !word(ch[i]) and !"\"'#/".has(ch[i]) { i += 1 }
-      if i == a { i += 1 }
-      out.push([a, i, "txt"]) }
-  }
-  return out
-}
-
 type Editor {
   fn init(text = "", opts = null) {
     let o = opts ?? {}
@@ -38,14 +11,20 @@ type Editor {
     self.weight = o.mono ? 1400 : 400
     self.wrap = o.wrap == true
     self.numbers = o.numbers == true
-    self.syntax = o.syntax == true
+    self.lang = o.syntax == true ? sx.langs.wavy : o.syntax ? sx.langs[o.syntax] : null   // colours: true for Wavy, or the name of a language
+    self.syntax = self.lang != null
+    self.unit = o.unit ?? "  "      // what the Tab key writes
+    self.raw_tabs = o.tabs == true  // keep tab characters instead of turning them into spaces
+    self.marks = ""                 // text to point out, for searching
     self.lead = floor(self.size * 1.62)
     self.scroll = {y: 0}
     self.sx = 0
     self.set_text(text)
   }
+  fn clean(t) { t = t.replace("\r", "")
+    return self.raw_tabs ? t : t.replace("\t", "  ") }
   fn set_text(t) {
-    self.lines = t.replace("\r", "").replace("\t", "  ").split("\n")
+    self.lines = self.clean(t).split("\n")
     self.r = 0
     self.c = 0
     self.sel = null
@@ -53,9 +32,11 @@ type Editor {
     self.undo = []
     self.redo = []
     self.kind = ""
-    self.version = 0
+    self.version = 0       // a number for the present text
+    self.newest = 0
     self.laid = null
     self.hl = {}
+    self.states = [null]   // what is open at the start of each line, known so far
     self.scroll.y = 0
   }
   fn text() => self.lines.join("\n")
@@ -75,22 +56,39 @@ type Editor {
     return out.join("\n")
   }
   fn snapshot(kind) {
-    if kind != self.kind or kind == "" { self.undo.push([self.lines.copy(), self.r, self.c])
-      if self.undo.len() > 200 { self.undo.remove_at(0) } }
+    if kind != self.kind or kind == "" { self.undo.push([self.lines.copy(), self.r, self.c, self.version])
+      let most = clamp(floor(1000000 / self.lines.len()), 15, 200)   // long files keep fewer steps, to save memory
+      while self.undo.len() > most { self.undo.remove_at(0) } }
     self.kind = kind
     self.redo.clear()
-    self.version += 1
+    self.touch(self.sel ? min(self.sel[0], self.r) : self.r)
   }
+  fn touch(r) {   // lines from r on have changed
+    self.newest += 1
+    self.version = self.newest
+    let keep = max(1, r)
+    if self.states.len() > keep { self.states = self.states.slice(0, keep) } }
+  fn state_at(r) { let st = self.states
+    while st.len() <= r { let i = st.len() - 1, l = self.lines[i], s = st[i]
+      st.push(sx.plain(l, self.lang, s) or l.len() > 2000 ? s : self.colour(l, s)[1]) }
+    return st[r] }
+  fn colour(l, s) { let k = s == null ? l : s + "\n" + l, h = self.hl[k]
+    if !h { if self.hl.len() > 1500 { self.hl = {} }
+      h = sx.scan(l, self.lang, s)
+      self.hl[k] = h }
+    return h }
   fn swap(from, to) {
     if from.len() == 0 { return null }
-    to.push([self.lines.copy(), self.r, self.c])
+    to.push([self.lines.copy(), self.r, self.c, self.version])
     let s = from.pop()
     self.lines = s[0]
     self.r = s[1]
     self.c = s[2]
     self.sel = null
     self.kind = ""
-    self.version += 1
+    self.touch(0)
+    self.version = s[3]   // the same text has the same number, so undoing back to the saved text is "not edited"
+    self.follow = true
   }
   fn erase() {
     let q = self.range()
@@ -105,7 +103,7 @@ type Editor {
   fn insert(t, kind = "") {
     self.snapshot(kind)
     self.erase()
-    let parts = t.replace("\r", "").replace("\t", "  ").split("\n"), line = self.lines[self.r], tail = line.sub(self.c)
+    let parts = self.clean(t).split("\n"), line = self.lines[self.r], tail = line.sub(self.c)
     self.lines[self.r] = line.sub(0, self.c) + parts[0]
     if parts.len() == 1 { self.c += parts[0].len()
       self.lines[self.r] += tail
@@ -144,6 +142,66 @@ type Editor {
       self.move(q[0], q[1] + min(ui.nearest(self.xs(q), x), q[3] ? q[2] - q[1] : max(0, q[2] - q[1] - 1)), keep) }
     self.goal = x
   }
+  // the whole lines that the selection touches, as first and last
+  fn block() { let q = self.range()
+    return q ? [q[0], q[3] == 0 and q[2] > q[0] ? q[2] - 1 : q[2]] : [self.r, self.r] }
+  fn each_line(f) {   // change every touched line and keep the selection on them
+    let b = self.block(), many = self.range() != null, c = self.c
+    self.snapshot("")
+    self.touch(b[0])
+    for i in b[0]..(b[1] + 1) { let old = self.lines[i], now = f(old)
+      self.lines[i] = now
+      if i == self.r { c = clamp(self.c + now.len() - old.len(), 0, now.len()) } }
+    if many { self.sel = [b[0], 0]
+      self.r = b[1]
+      self.c = self.lines[b[1]].len() } else { self.c = c } }
+  fn indent(more) { let u = self.unit
+    self.each_line(fn(l) { if more { return l == "" ? l : u + l }
+      if l.starts("\t") { return l.sub(1) }
+      let n = 0
+      while n < u.len() and n < l.len() and l[n] == " " { n += 1 }
+      return l.sub(n) }) }
+  fn comment() { let m = self.lang and self.lang.line ? self.lang.line[0] : null, b = self.block()
+    if !m { return null }
+    let all = true
+    for i in b[0]..(b[1] + 1) { let t = self.lines[i].trim()
+      if t != "" and !t.starts(m) { all = false } }
+    self.each_line(fn(l) { if l.trim() == "" { return l }
+      let n = 0
+      while l[n] == " " or l[n] == "\t" { n += 1 }
+      if !all { return l.sub(0, n) + m + " " + l.sub(n) }
+      let rest = l.sub(n + m.len())
+      return l.sub(0, n) + (rest.starts(" ") ? rest.sub(1) : rest) }) }
+  fn shift_lines(d) { let b = self.block()
+    if b[0] + d < 0 or b[1] + d >= self.lines.len() { return null }
+    self.snapshot("")
+    self.touch(min(b[0], b[0] + d))
+    if d < 0 { self.lines.insert(b[1], self.lines.remove_at(b[0] - 1)) } else { self.lines.insert(b[0], self.lines.remove_at(b[1] + 1)) }
+    self.r += d
+    if self.sel { self.sel = [self.sel[0] + d, self.sel[1]] } }
+  fn double_lines() { let b = self.block(), l = self.lines.slice(b[0], b[1] + 1), n = l.len()
+    self.snapshot("")
+    self.touch(b[0])
+    for i, t in l { self.lines.insert(b[1] + 1 + i, t) }
+    self.r += n
+    if self.sel { self.sel = [self.sel[0] + n, self.sel[1]] } }
+  fn go(r, a, b = null) {   // show a place, with the characters from a to b selected
+    self.move(r, a, false)
+    if b != null { self.sel = [self.r, min(a, self.lines[self.r].len())]
+      self.c = min(b, self.lines[self.r].len()) }
+    self.follow = true
+    self.centre = true }
+  fn places(q) {   // every [line, first, last] where q is written, ignoring case
+    let out = [], w = q.lower(), n = q.len()
+    if n == 0 { return out }
+    for i, l in self.lines { let low = l.lower()
+      if !low.has(w) { continue }
+      let parts = low.split(w), at = 0
+      for k in 0..(parts.len() - 1) { at += parts[k].len()
+        out.push([i, at, at + n])
+        at += n }
+      if out.len() > 20000 { break } }
+    return out }
   fn key(e) {   // returns true when handled
     let mod = e.ctrl or e.cmd, line = self.lines[self.r], n = line.len(), k = e.key
     if k != "up" and k != "down" and k != "pageup" and k != "pagedown" { self.goal = null }
@@ -162,15 +220,17 @@ type Editor {
           self.move(self.r, self.c == a ? 0 : a, e.shift) } }
       "end" => { if mod { self.move(self.lines.len() - 1, 1000000, e.shift) } else { self.move(self.r, n, e.shift) } }
       "enter" => { let ind = 0
-        while ind < self.c and line[ind] == " " { ind += 1 }
-        if self.syntax and self.c > 0 and line[self.c - 1] == "\{" { ind += 2 }
-        self.insert("\n" + " ".repeat(ind)) }
-      "tab" => self.insert("  ")
+        while ind < self.c and (line[ind] == " " or line[ind] == "\t") { ind += 1 }
+        let more = self.syntax and self.c > 0 and (line[self.c - 1] == "\{" or (line[self.c - 1] == ":" and self.lang.name == "Python"))
+        self.insert("\n" + line.sub(0, ind) + (more ? self.unit : "")) }
+      "tab" => { let q = self.range()
+        if e.shift { self.indent(false) } else if q and q[0] != q[2] { self.indent(true) } else { self.insert(self.unit) } }
       "backspace" => { if self.range() { self.snapshot("")
           self.erase() }
         else if self.c > 0 { self.snapshot("del")
           let a = mod ? ui.word_left(line, self.c) : self.c - 1
-          if !mod and self.syntax and self.c >= 2 and line.sub(0, self.c).trim() == "" { a = self.c - 2 }
+          let u = self.unit.len()
+          if !mod and self.syntax and self.c >= u and line.sub(self.c - u, self.c) == self.unit and line.sub(0, self.c).trim() == "" { a = self.c - u }
           self.lines[self.r] = line.sub(0, a) + line.sub(self.c)
           self.c = a }
         else if self.r > 0 { self.snapshot("")
@@ -235,9 +295,12 @@ type Editor {
         rows = self.layout(w - gut - 26) } }
     focused = u.focus == self and u.focused
     if over { u.cursor = "text" }
+    if self.r >= self.lines.len() { self.r = self.lines.len() - 1 }
     let content = rows.len() * L + 16 + (self.syntax ? floor(h / 2) : 0), ci = self.row_of(self.r, self.c)
     if self.follow { self.follow = false
       let cy = ci * L + 8
+      if self.centre { self.centre = false
+        if cy < self.scroll.y + L * 2 or cy > self.scroll.y + h - L * 3 { self.scroll.y = max(0, cy - floor(h / 2.5)) } }
       if cy < self.scroll.y { self.scroll.y = max(0, cy - 8) }
       if cy + L > self.scroll.y + h { self.scroll.y = cy + L - h + 8 }
       if !self.wrap { let cx = self.xs(rows[ci])[self.c - rows[ci][1]], room = w - gut - 40
@@ -252,11 +315,15 @@ type Editor {
       if q and row[0] >= q[0] and row[0] <= q[2] { xs = self.xs(row)
         let n = row[2] - row[1], a = row[0] == q[0] ? clamp(q[1] - row[1], 0, n) : 0, b = row[0] == q[2] ? clamp(q[3] - row[1], 0, n) : n, more = row[0] < q[2] and row[3] ? 7 : 0
         if b > a or more > 0 { g.fill(tx + xs[a], ry, xs[b] - xs[a] + more, L, gfx.alpha(c.accent, focused ? 0.3 : 0.15)) } }
+      if self.marks != "" and part.len() < 2000 { let low = part.lower(), m = self.marks.lower()
+        if low.has(m) { xs = xs ?? self.xs(row)
+          let bits = low.split(m), at = 0
+          for k in 0..(bits.len() - 1) { at += bits[k].len()
+            let to = min(at + m.len(), xs.len() - 1)
+            if at < to { g.rect(tx + xs[at] - 1, ry + 2, xs[to] - xs[at] + 2, L - 4, 3, core.settings.dark ? 0x60d8a020 : 0x70ffd24a) }
+            at += m.len() } } }
       if self.syntax and part.len() < 600 {
-        let hl = self.hl[l]
-        if !hl { if self.hl.len() > 2000 { self.hl = {} }
-          hl = highlight(l)
-          self.hl[l] = hl }
+        let hl = self.colour(l, self.state_at(row[0]))[0]
         if hl.len() > 0 { xs = xs ?? self.xs(row)
           for t in hl { if t[0] < part.len() { g.text(tx + xs[t[0]], ry + L / 2, l.sub(t[0], t[1]), self.size, pal[t[2]], self.weight) } } }
       } else if part != "" { g.text(tx, ry + L / 2, part, self.size, c.text, self.weight) }

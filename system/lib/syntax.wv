@@ -1,0 +1,128 @@
+// Colours for source code in many languages. A line is split into [start, end, colour name]; what goes on over
+// several lines (a long comment, a long string, an open tag) is carried from line to line as a short state.
+fn words(s) { let m = {}
+  for w in s.split() { m[w] = true }
+  return m }
+let c_words = "auto break case char const continue default do double else enum extern float for goto if inline int long register restrict return short signed sizeof static struct switch typedef union unsigned void volatile while bool true false NULL"
+let js_words = "async await break case catch class const continue debugger default delete do else export extends false finally for from function get if import in instanceof let new null of return set static super switch this throw true try typeof undefined var void while with yield"
+let slash = [["/*", "*/", "com"]]
+let langs = {
+  text: {name: "Text"},
+  wavy: {name: "Wavy", line: ["#", "//"], str: "\"'", kw: words("let fn if else while for in return true false null and or not break continue type try catch throw use as match self super ให้ งาน ถ้า ไม่งั้น ขณะที่ วน ใน คืนค่า จริง เท็จ ว่าง และ หรือ ไม่ หยุด ข้าม แบบ ลอง ดักจับ โยน ใช้ เป็น เทียบ ตัวเอง ตัวแม่")},
+  c: {name: "C", line: ["//"], blocks: slash, str: "\"'", hash: true, kw: words(c_words)},
+  cpp: {name: "C++", line: ["//"], blocks: slash, str: "\"'", hash: true, kw: words(c_words + " alignas alignof and catch class concept consteval constexpr constinit const_cast co_await co_return co_yield decltype delete dynamic_cast explicit final friend mutable namespace new noexcept not nullptr operator or override private protected public reinterpret_cast requires static_assert static_cast template this throw try typeid typename using virtual")},
+  js: {name: "JavaScript", line: ["//"], blocks: [["/*", "*/", "com"], ["`", "`", "str"]], str: "\"'", kw: words(js_words)},
+  ts: {name: "TypeScript", line: ["//"], blocks: [["/*", "*/", "com"], ["`", "`", "str"]], str: "\"'", kw: words(js_words + " abstract any as boolean declare enum implements interface is keyof namespace never number private protected public readonly string type unknown")},
+  py: {name: "Python", line: ["#"], blocks: [["\"\"\"", "\"\"\"", "str"], ["'''", "'''", "str"]], str: "\"'", kw: words("False None True and as assert async await break case class continue def del elif else except finally for from global if import in is lambda match nonlocal not or pass raise return self try while with yield")},
+  sh: {name: "Shell", line: ["#"], str: "\"'", kw: words("if then elif else fi for while until do done case esac in function return local export readonly set unset shift exit source alias eval exec trap break continue echo cd test")},
+  go: {name: "Go", line: ["//"], blocks: [["/*", "*/", "com"], ["`", "`", "str"]], str: "\"'", kw: words("break case chan const continue default defer else fallthrough for func go goto if import interface map package range return select struct switch type var true false nil bool byte error float32 float64 int int8 int16 int32 int64 rune string uint uint8 uint16 uint32 uint64 any")},
+  rs: {name: "Rust", line: ["//"], blocks: slash, str: "\"", kw: words("as async await break const continue crate dyn else enum extern false fn for if impl in let loop match mod move mut pub ref return self Self static struct super trait true type unsafe use where while bool char f32 f64 i8 i16 i32 i64 isize str u8 u16 u32 u64 usize String Vec Option Result")},
+  java: {name: "Java", line: ["//"], blocks: slash, str: "\"'", kw: words("abstract assert boolean break byte case catch char class const continue default do double else enum extends false final finally float for if implements import instanceof int interface long native new null package private protected public record return sealed short static super switch synchronized this throw throws transient true try var void volatile while yield")},
+  cs: {name: "C#", line: ["//"], blocks: slash, str: "\"'", hash: true, kw: words("abstract as async await base bool break byte case catch char class const continue decimal default delegate do double else enum event explicit extern false finally float for foreach get goto if implicit in int interface internal is lock long namespace new null object operator out override params private protected public readonly record ref return sbyte sealed set short sizeof static string struct switch this throw true try typeof uint ulong unsafe ushort using var virtual void volatile while yield")},
+  kt: {name: "Kotlin", line: ["//"], blocks: [["/*", "*/", "com"], ["\"\"\"", "\"\"\"", "str"]], str: "\"'", kw: words("abstract as break by class companion const constructor continue data do else enum false final finally for fun if import in init interface internal is lateinit null object open override package private protected public return sealed super suspend this throw true try typealias val var when while")},
+  swift: {name: "Swift", line: ["//"], blocks: slash, str: "\"", kw: words("as async await break case catch class continue default defer deinit do else enum extension fallthrough false fileprivate for func guard if import in init inout internal is let nil open operator private protocol public repeat return self Self static struct subscript super switch throw throws true try typealias var where while")},
+  php: {name: "PHP", line: ["//", "#"], blocks: slash, str: "\"'", kw: words("abstract and array as break case catch class clone const continue declare default do echo else elseif empty enum extends false final finally fn for foreach function global if implements include include_once instanceof interface isset match namespace new null or print private protected public readonly require require_once return static switch throw trait true try unset use var while xor yield")},
+  rb: {name: "Ruby", line: ["#"], blocks: [["=begin", "=end", "com"]], str: "\"'", kw: words("alias and begin break case class def do else elsif end ensure false for if in module next nil not or redo rescue retry return self super then true undef unless until when while yield require attr_reader attr_accessor puts")},
+  lua: {name: "Lua", line: ["--"], blocks: [["--[[", "]]", "com"], ["[[", "]]", "str"]], str: "\"'", kw: words("and break do else elseif end false for function goto if in local nil not or repeat return then true until while")},
+  sql: {name: "SQL", line: ["--"], blocks: slash, str: "'\"", fold: true, kw: words("add all alter and as asc begin between by cascade case check column commit constraint create cross database default delete desc distinct drop else end exists foreign from full group having if in index inner insert into is join key left like limit not null offset on or order outer primary references returning right rollback select set table then transaction union unique update using values view when where with integer int text varchar boolean timestamp serial")},
+  css: {name: "CSS", blocks: slash, str: "\"'", dash: true, kw: words("important inherit initial unset none auto block inline flex grid absolute relative fixed sticky solid hidden")},
+  html: {name: "HTML", blocks: [["<!--", "-->", "com"]], str: "\"'", tags: true, dash: true, kw: {}},
+  json: {name: "JSON", line: ["//"], str: "\"", keys: true, kw: words("true false null")},
+  yaml: {name: "YAML", line: ["#"], str: "\"'", keys: true, dash: true, kw: words("true false null yes no on off")},
+  conf: {name: "Config", line: ["#", ";"], str: "\"'", keys: true, dash: true, kw: words("true false yes no on off")},
+  make: {name: "Makefile", line: ["#"], str: "\"'", keys: true, kw: words("ifeq ifneq ifdef ifndef else endif include define endef export override")},
+  docker: {name: "Dockerfile", line: ["#"], str: "\"'", kw: words("FROM AS RUN CMD COPY ADD ENV ARG WORKDIR ENTRYPOINT EXPOSE LABEL USER VOLUME STOPSIGNAL HEALTHCHECK SHELL ONBUILD")},
+  md: {name: "Markdown", blocks: [["```", "```", "str"], ["<!--", "-->", "com"]], str: "", md: true, kw: {}}
+}
+let exts = {wv: "wavy", c: "c", h: "c", cpp: "cpp", cc: "cpp", cxx: "cpp", hpp: "cpp", hh: "cpp", js: "js", mjs: "js", cjs: "js", jsx: "js", ts: "ts", tsx: "ts", py: "py", sh: "sh", bash: "sh", go: "go", rs: "rs", java: "java", cs: "cs", kt: "kt", kts: "kt", swift: "swift", php: "php", rb: "rb", lua: "lua", sql: "sql",
+  css: "css", scss: "css", less: "css", html: "html", htm: "html", xml: "html", svg: "html", vue: "html", svelte: "html", json: "json", jsonc: "json", yml: "yaml", yaml: "yaml", toml: "conf", ini: "conf", conf: "conf", cfg: "conf", env: "conf", service: "conf", mk: "make", md: "md"}
+fn of_file(name, first = "") {   // the language of a file, from its name or from its first line
+  let low = name.lower()
+  if low == "makefile" or low == "gnumakefile" { return "make" }
+  if low == "dockerfile" or low.ends(".dockerfile") { return "docker" }
+  if [".bashrc", ".profile", ".bash_profile", ".ashrc", "apkbuild"].has(low) { return "sh" }
+  if [".gitignore", ".gitconfig", ".env"].has(low) { return "conf" }
+  let i = low.rfind("."), e = i == null or i < 0 ? "" : low.sub(i + 1)
+  if exts.has(e) { return exts[e] }
+  if first.starts("#!") { return first.has("python") ? "py" : first.has("node") ? "js" : first.has("wavy") ? "wavy" : first.has("sh") ? "sh" : "text" }
+  return "text" }
+
+fn word(c) => c == "_" or (c >= "a" and c <= "z") or (c >= "A" and c <= "Z") or (c >= "0" and c <= "9") or ord(c) >= 0x80
+// true when a line can neither start nor end anything that spans lines, so its state is the one before it
+fn plain(s, lang, state) {
+  if state != null { return false }
+  for b in lang.blocks ?? [] { if s.has(b[0]) { return false } }
+  return !(lang.tags and s.has("<")) }
+fn scan(s, lang, state) {   // returns [pieces, state after the line]
+  let out = [], ch = s.chars(), n = ch.len(), i = 0, line = lang.line ?? [], blocks = lang.blocks ?? [], quotes = lang.str ?? "", kw = lang.kw ?? {}, dash = lang.dash, tag = state == "<", first = true
+  fn at(p, w) => ch[p] == w[0] and (w.len() == 1 or (p + w.len() <= n and s.sub(p, p + w.len()) == w))
+  fn close(from, b) {   // the end of a block that is open at `from`
+    let k = from
+    while k < n { if at(k, b[1]) { return k + b[1].len() }
+      k += b[2] == "str" and ch[k] == "\\" and b[1].len() == 1 ? 2 : 1 }
+    return -1 }
+  if state != null and !tag { let b = null
+    for q in blocks { if q[0] == state { b = q } }
+    if b { let e = close(0, b)
+      if e < 0 { return [n > 0 ? [[0, n, b[2]]] : [], state] }
+      out.push([0, e, b[2]])
+      i = e
+      first = false } }
+  if lang.md and first and n > 0 { let t = s.trim()
+    if t.starts("#") { return [[[0, n, "kw"]], null] }
+    if t.starts(">") { return [[[0, n, "com"]], null] } }
+  while i < n {
+    let c = ch[i], a = i, done = false
+    for b in blocks { if !done and at(i, b[0]) and (b[0] != "=begin" or i == 0) { let e = close(i + b[0].len(), b)
+        out.push([a, e < 0 ? n : e, b[2]])
+        if e < 0 { return [out, b[0]] }
+        i = e
+        done = true } }
+    if !done { for l in line { if !done and at(i, l) and (l.len() > 1 or lang.name == "Wavy" or i == 0 or " \t;".has(ch[i - 1])) { out.push([a, n, "com"])
+          return [out, tag ? "<" : null] } } }
+    if done { first = false
+      continue }
+    if lang.tags and !tag { if c == "<" { i += 1
+        while i < n and "/?!".has(ch[i]) { i += 1 }
+        while i < n and (word(ch[i]) or "-:".has(ch[i])) { i += 1 }
+        out.push([a, i, "kw"])
+        tag = i > a + 1 }
+      else { while i < n and ch[i] != "<" { i += 1 }
+        out.push([a, i, "txt"]) }
+      continue }
+    if tag and c == ">" { i += 1
+      out.push([a, i, "kw"])
+      tag = false
+      continue }
+    if lang.md { if c == "`" or c == "*" { while i < n and ch[i] == c { i += 1 }
+        let run = i - a
+        while i < n and ch[i] != c { i += 1 }
+        i = min(n, i + run)
+        out.push([a, i, c == "`" ? "str" : "num"]) }
+      else { while i < n and ch[i] != "`" and ch[i] != "*" { i += 1 }
+        out.push([a, i, "txt"]) }
+      continue }
+    if quotes != "" and quotes.has(c) { i += 1
+      while i < n and ch[i] != c { i += ch[i] == "\\" ? 2 : 1 }
+      i = min(n, i + 1)
+      let k = i
+      while lang.keys and k < n and ch[k] == " " { k += 1 }
+      out.push([a, i, lang.keys and k < n and ch[k] == ":" ? "call" : "str"]) }
+    else if c == "#" and lang.hash and first { while i < n and (ch[i] == "#" or ch[i] == " " or word(ch[i])) { i += 1
+        if i < n and ch[i] == " " and ch[i - 1] != "#" and ch[i - 1] != " " { break } }
+      out.push([a, i, "call"]) }
+    else if c >= "0" and c <= "9" { while i < n and (word(ch[i]) or ch[i] == ".") { i += 1 }
+      out.push([a, i, "num"]) }
+    else if word(c) { while i < n and (word(ch[i]) or (dash and ch[i] == "-")) { i += 1 }
+      let w = ch.slice(a, i).join(), k = i
+      while k < n and ch[k] == " " { k += 1 }
+      let key = tag ? k < n and ch[k] == "=" : lang.keys ? k < n and (ch[k] == ":" or ch[k] == "=") and first : lang.name == "CSS" ? k < n and ch[k] == ":" : i < n and ch[i] == "("
+      out.push([a, i, kw.has(lang.fold ? w.lower() : w) ? "kw" : key ? "call" : "txt"]) }
+    else { i += 1
+      while i < n and !word(ch[i]) and !"\"'`#/<>-=[;*".has(ch[i]) { i += 1 }
+      out.push([a, i, "txt"])
+      if s.sub(a, i).trim() == "" or s.sub(a, i).trim() == "-" { continue } }
+    first = false
+  }
+  return [out, tag ? "<" : null]
+}
