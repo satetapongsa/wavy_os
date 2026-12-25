@@ -16,6 +16,7 @@ COPY docs /src/docs
 RUN WAVY=/tmp/wavy sh /src/tests/run.sh && touch /passed
 
 FROM tools AS rootfs
+COPY --from=wavy-kernel /modules /modules
 COPY build/rootfs.sh /src/build/rootfs.sh
 COPY rootfs /src/rootfs
 COPY --from=runtime /out /out
