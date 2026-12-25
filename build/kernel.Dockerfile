@@ -12,7 +12,10 @@ COPY kernel/wavy.config /src/wavy.config
 RUN make x86_64_defconfig && ./scripts/kconfig/merge_config.sh -m .config /src/wavy.config && make olddefconfig \
  && grep -oE '^CONFIG_[A-Z0-9_]+=y' /src/wavy.config | while read -r k; do grep -qx "$k" .config || echo "MISSING $k"; done
 RUN KBUILD_BUILD_USER=wavy KBUILD_BUILD_HOST=wavy-os make -j"$(nproc)" bzImage 2>&1 | tail -5 && test -f arch/x86/boot/bzImage
+# Programs ask modprobe for drivers; this list tells it that they are all built in
+RUN mkdir /mod && make modules.builtin modules.builtin.modinfo >/dev/null 2>&1; ls modules.builtin* ; cp modules.builtin modules.builtin.modinfo /mod/ && : > /mod/modules.order && wc -l /mod/modules.builtin && cat include/config/kernel.release > /mod/release
 
 FROM scratch
 COPY --from=build /src/linux/arch/x86/boot/bzImage /bzImage
 COPY --from=build /src/linux/.config /kernel.config
+COPY --from=build /mod /modules
