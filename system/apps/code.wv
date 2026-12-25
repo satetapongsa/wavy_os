@@ -1,0 +1,571 @@
+use core
+use icons
+use editor
+use syntax
+use termview
+use ui as uilib
+let app = {id: "code", name: "โค้ด", name_en: "Code", w: 1040, h: 640, min_w: 620, min_h: 360, raw_keys: true}
+let tr = core.tr, H = core.home, KEPT = core.conf_dir + "/code.json", MOST = 2000000
+let skipped = {".git": true, node_modules: true, "__pycache__": true}
+let runners = {py: ["python3"], sh: ["bash"], js: ["node", "nodejs"], rb: ["ruby"], lua: ["lua5.4", "lua5.4"], php: ["php", "php84"], go: ["go run", "go"], pl: ["perl"]}
+fn quote(p) => "'" + p.replace("'", "'\\''") + "'"
+fn tidy(p) => (p + "/").starts(H + "/") ? "~" + p.sub(H.len()) : p
+
+// An open file. The text on disk is only touched by save().
+type Tab {
+  fn init(path, text, size = 14) {
+    self.path = path
+    self.crlf = text.has("\r\n")
+    self.name = path ? core.base_name(path) : tr("ไม่มีชื่อ", "untitled")
+    let lines = text.sub(0, 60000).split("\n"), tabs = 0, two = 0, four = 0
+    for l in lines { if l.starts("\t") { tabs += 1 } else if l.starts("    ") { four += 1 } else if l.starts("  ") { two += 1 } }
+    self.lang = path ? syntax.of_file(self.name, lines[0]) : "text"
+    let as_tabs = tabs > two + four or (tabs + two + four == 0 and ["make", "go"].has(self.lang))
+    self.tabs = as_tabs
+    self.unit = as_tabs ? "\t" : two > 0 or ["js", "ts", "html", "css", "json", "yaml", "wavy", "rb"].has(self.lang) ? "  " : "    "
+    self.ed = editor.Editor(text, {mono: true, numbers: true, syntax: self.lang, size, unit: self.unit, tabs: true})
+    self.saved = 0
+    self.time = path ? (fs.stat(path) ?? {time: 0}).time : 0
+  }
+  fn dirty() => self.ed.version != self.saved
+  fn text() { let t = self.ed.text()
+    return self.crlf ? t.replace("\n", "\r\n") : t }
+}
+
+type Code {
+  fn init(win, arg) {
+    self.win = win
+    self.interval = 1500
+    self.tabs = []
+    self.tab = null
+    self.side = "files"          // files, search or null
+    self.open_dirs = {}
+    self.rows = []
+    self.tree_at = {y: 0}
+    self.hits_at = {y: 0}
+    self.finding = false
+    self.replacing = false
+    self.q = uilib.field_state()
+    self.r = uilib.field_state()
+    self.places = []
+    self.big = uilib.field_state()   // search in the whole folder
+    self.by_name = false
+    self.hits = []
+    self.term = null
+    self.panel = false
+    self.ph = 210
+    self.sw = 216
+    self.size = 14
+    let k = json.parse(fs.read(KEPT) ?? "")
+    if type_of(k) != "map" { k = {} }
+    if type_of(k.size) == "number" { self.size = clamp(floor(k.size), 10, 26) }
+    self.root = type_of(k.root) == "string" and (fs.stat(k.root) ?? {dir: false}).dir ? k.root : core.join(H, "Documents")
+    if arg { self.open(arg) }
+    else if type_of(k.tabs) == "list" { for p in k.tabs { if type_of(p) == "string" and fs.exists(p) and self.tabs.len() < 12 { self.load(p, true) } }
+      for t in self.tabs { if t.path == k.at { self.show(t) } } }
+    self.scan()
+    self.title()
+  }
+  fn title() { self.win.set_title(self.tab ? self.tab.name : core.base_name(self.root)) }
+  fn say(what, more = null) { core.hooks.notify(what, more ?? fs.error(), "code") }
+  fn keep() { fs.write(KEPT, json.str({root: self.root, size: self.size, at: self.tab ? self.tab.path : null, tabs: self.tabs.filter(fn(t) => t.path != null).map(fn(t) => t.path)})) }
+
+  // ---------------------------------------------------------------- the folder
+  fn list(dir) { let out = []
+    for n in fs.list(dir) ?? [] { if n == ".git" or n == ".DS_Store" { continue }
+      let p = core.join(dir, n), s = fs.stat(p) ?? {dir: false}
+      out.push({name: n, path: p, dir: s.dir, low: n.lower()}) }
+    out.sort(fn(a, b) => a.dir != b.dir ? a.dir : a.low <= b.low)
+    return out }
+  fn scan() { let rows = []
+    fn walk(dir, deep) { for it in self.list(dir) { if rows.len() > 4000 { return null }
+        it.deep = deep
+        rows.push(it)
+        if it.dir and self.open_dirs.has(it.path) and deep < 24 { walk(it.path, deep + 1) } } }
+    walk(self.root, 0)
+    let sign = rows.map(fn(i) => i.path).join("\n")
+    if sign != self.sign { self.sign = sign
+      self.rows = rows
+      self.win.redraw() } }
+  fn set_root(p) { self.root = p
+    self.open_dirs = {}
+    self.tree_at.y = 0
+    self.side = self.side ?? "files"
+    self.hits = []
+    self.sign = null
+    self.scan()
+    self.keep() }
+  fn folder_menu() { let out = [{label: tr("ขึ้นไปหนึ่งชั้น", "Go Up"), off: self.root == "/", action: fn() { self.set_root(core.dir_name(self.root)) }}, {sep: true}]
+    for d in [H, H + "/Documents", H + "/Desktop", H + "/Downloads", H + "/Apps"] { if fs.exists(d) { out.push({label: tidy(d), check: d == self.root, action: fn() { self.set_root(d) }}) } }
+    out.extend([{sep: true}, {label: tr("เปิดโฟลเดอร์อื่น…", "Open Folder…"), action: fn() { self.ask_folder() }}])
+    return out }
+  fn ask_folder() { self.win.ask(tr("เปิดโฟลเดอร์", "Open Folder"), tr("พิมพ์ที่อยู่ของโฟลเดอร์", "Type the path of a folder"), [tr("ยกเลิก", "Cancel"), tr("เปิด", "Open")], fn(i, t) {
+      if i != 1 { return null }
+      t = t.trim()
+      if t == "~" or t.starts("~/") { t = H + t.sub(1) }
+      if t.len() > 1 and t.ends("/") { t = t.sub(0, t.len() - 1) }
+      if t.starts("/") and (fs.stat(t) ?? {dir: false}).dir { self.set_root(t) } else { self.say(tr("ไม่พบโฟลเดอร์", "No such folder"), t) } }, tidy(self.root)) }
+  fn create(dir, folder) { self.win.ask(folder ? tr("โฟลเดอร์ใหม่", "New Folder") : tr("ไฟล์ใหม่", "New File"), tidy(dir), [tr("ยกเลิก", "Cancel"), tr("สร้าง", "Create")], fn(i, t) {
+      t = (t ?? "").trim()
+      if i != 1 or t == "" { return null }
+      if t.has("/") or t == "." or t == ".." { return self.say(tr("ใช้ชื่อนี้ไม่ได้", "Invalid name"), t) }
+      let p = core.join(dir, t)
+      if fs.exists(p) { return self.say(tr("มีชื่อนี้อยู่แล้ว", "That name is taken"), t) }
+      if !(folder ? fs.mkdir(p) : fs.write(p, "")) { return self.say(tr("สร้างไม่ได้", "Could not create")) }
+      if dir != self.root { self.open_dirs[dir] = true }
+      self.scan()
+      if !folder { self.load(p) } }, "") }
+  fn rename(p) { let old = core.base_name(p)
+    self.win.ask(tr("เปลี่ยนชื่อ", "Rename"), "", [tr("ยกเลิก", "Cancel"), tr("ตกลง", "OK")], fn(i, t) {
+      t = (t ?? "").trim()
+      if i != 1 or t == "" or t == old { return null }
+      let to = core.join(core.dir_name(p), t)
+      if t.has("/") or fs.exists(to) { return self.say(tr("ใช้ชื่อนี้ไม่ได้", "That name cannot be used"), t) }
+      if !fs.rename(p, to) { return self.say(tr("เปลี่ยนชื่อไม่ได้", "Could not rename")) }
+      for q in self.tabs { if q.path and (q.path == p or q.path.starts(p + "/")) { q.path = to + q.path.sub(p.len())
+          q.name = core.base_name(q.path) } }
+      self.scan()
+      self.title()
+      self.keep() }, old) }
+  fn tree_menu(it) { let dir = it ? (it.dir ? it.path : core.dir_name(it.path)) : self.root
+    let out = [{label: tr("ไฟล์ใหม่…", "New File…"), action: fn() { self.create(dir, false) }}, {label: tr("โฟลเดอร์ใหม่…", "New Folder…"), action: fn() { self.create(dir, true) }}]
+    if it { out.extend([{sep: true}, {label: tr("เปลี่ยนชื่อ…", "Rename…"), action: fn() { self.rename(it.path) }}, {label: tr("ย้ายไปถังขยะ", "Move to Trash"), action: fn() { core.hooks.move_to_trash([it.path])
+            self.scan() }}, {label: tr("คัดลอกที่อยู่", "Copy Path"), action: fn() { core.clipboard.text = it.path }}])
+      if it.dir { out.push({label: tr("เปิดเป็นโฟลเดอร์งาน", "Open as Project"), action: fn() { self.set_root(it.path) }}) } }
+    out.push({label: tr("เปิดในแอปไฟล์", "Show in Files"), action: fn() { core.hooks.launch("files", dir) }})
+    return out }
+
+  // ---------------------------------------------------------------- open files
+  fn show(t) { self.tab = t
+    if t { t.ed.marks = self.finding ? self.q.text : ""
+      self.win.ui.focus = t.ed }
+    self.counted = null
+    self.title() }
+  fn load(p, quiet = false) {
+    for t in self.tabs { if t.path == p { self.show(t)
+        return t } }
+    let st = fs.stat(p)
+    if !st or st.dir { if !quiet { self.say(tr("เปิดไม่ได้", "Cannot open"), p) }
+      return null }
+    if st.size > MOST { if !quiet { self.say(tr("ไฟล์ใหญ่เกินไป", "File is too large"), core.base_name(p)) }
+      return null }
+    let text = fs.read(p)
+    if text == null { if !quiet { self.say(tr("เปิดไม่ได้", "Cannot open")) }
+      return null }
+    if text.has("\0") { if !quiet { self.say(tr("ไม่ใช่ไฟล์ข้อความ", "Not a text file"), core.base_name(p)) }
+      return null }
+    let t = Tab(p, text, self.size)
+    if self.tab and !self.tab.path and !self.tab.dirty() and self.tab.ed.text() == "" { self.tabs.remove(self.tab) }
+    self.tabs.push(t)
+    self.show(t)
+    if !quiet { self.keep() }
+    return t }
+  fn open(p) { if (fs.stat(p) ?? {dir: false}).dir { self.set_root(p) }
+    else { if !(p + "/").starts(self.root + "/") { self.set_root(core.dir_name(p)) }
+      self.load(p) }
+    self.win.redraw() }
+  fn fresh() { let t = Tab(null, "", self.size)
+    self.tabs.push(t)
+    self.show(t) }
+  fn save(t = null, done = null) { t = t ?? self.tab
+    if !t { return null }
+    if !t.path { return self.save_as(t, done) }
+    let now = fs.stat(t.path)
+    if now and t.time != 0 and now.time != t.time { return self.win.ask(tr("ไฟล์นี้ถูกแก้จากที่อื่น", "This file has changed on disk"), tr("จะเขียนทับหรือไม่", "Overwrite it?"), [tr("ยกเลิก", "Cancel"), tr("เขียนทับ", "Overwrite")], fn(i) { if i == 1 { self.write(t, done) } }) }
+    self.write(t, done) }
+  fn write(t, done = null) {
+    if !fs.write(t.path, t.text()) { return self.say(tr("บันทึกไม่ได้", "Could not save")) }
+    t.saved = t.ed.version
+    t.ed.kind = ""
+    t.time = (fs.stat(t.path) ?? {time: 0}).time
+    self.win.redraw()
+    if t.path.starts(H + "/Apps/") { core.hooks.scan_user_apps() }
+    if done { done() } }
+  fn save_as(t, done = null) { self.win.ask(tr("บันทึกเป็น", "Save As"), tidy(self.root), [tr("ยกเลิก", "Cancel"), tr("บันทึก", "Save")], fn(i, n) {
+      n = (n ?? "").trim()
+      if i != 1 or n == "" { return null }
+      if n.has("/") { return self.say(tr("ใช้ชื่อนี้ไม่ได้", "Invalid name"), n) }
+      let p = core.join(self.root, n)
+      if fs.exists(p) and p != t.path { return self.say(tr("มีชื่อนี้อยู่แล้ว", "That name is taken"), n) }
+      t.path = p
+      t.time = 0
+      t.name = n
+      self.set_lang(t, syntax.of_file(n, t.ed.lines[0]))
+      self.write(t, done)
+      self.scan()
+      self.title()
+      self.keep() }, t.path ? t.name : "main.py") }
+  fn set_lang(t, id) { t.lang = id
+    t.ed.lang = syntax.langs[id]
+    t.ed.syntax = true
+    t.ed.hl = {}
+    t.ed.states = [null] }
+  fn shut(t, next = null) {
+    fn gone() { let i = self.tabs.index(t) ?? 0
+      self.tabs.remove(t)
+      if self.tab == t { self.show(self.tabs.len() > 0 ? self.tabs[clamp(i, 0, self.tabs.len() - 1)] : null) }
+      self.keep()
+      self.win.redraw()
+      if next { next() } }
+    if !t.dirty() { return gone() }
+    self.show(t)
+    self.win.ask(tr("บันทึกการแก้ไขก่อนหรือไม่", "Save your changes first?"), t.name, [tr("ยกเลิก", "Cancel"), tr("ไม่บันทึก", "Don't Save"), tr("บันทึก", "Save")], fn(i) {
+      if i == 1 { t.saved = t.ed.version
+        gone() } else if i == 2 { self.save(t, gone) } }) }
+  fn can_close() { let l = self.tabs.filter(fn(t) => t.dirty())
+    if l.len() == 0 { return true }
+    let t = l[0]
+    self.show(t)
+    self.win.ask(tr("บันทึกการแก้ไขก่อนหรือไม่", "Save your changes first?"), t.name, [tr("ยกเลิก", "Cancel"), tr("ไม่บันทึก", "Don't Save"), tr("บันทึก", "Save")], fn(i) {
+      if i == 1 { t.saved = t.ed.version
+        self.win.close() } else if i == 2 { self.save(t, fn() { self.win.close() }) } })
+    return false }
+  fn closing() { self.keep()
+    if self.job { self.job.kill() }
+    if self.term { self.term.closing() } }
+  fn step(d) { if self.tabs.len() > 1 { let n = self.tabs.len()
+      self.show(self.tabs[((self.tabs.index(self.tab) ?? 0) + d + n) % n]) } }
+  fn zoom(d) { self.size = d == 0 ? 14 : clamp(self.size + d, 10, 26)
+    for t in self.tabs { t.ed.size = self.size
+      t.ed.lead = floor(self.size * 1.62)
+      t.ed.laid = null }
+    self.keep() }
+
+  // ---------------------------------------------------------------- find and replace
+  fn find_open(replace = false) { if !self.tab { return null }
+    let s = self.tab.ed.selected()
+    if s != "" and !s.has("\n") { self.q.text = s }
+    self.finding = true
+    self.replacing = replace or (self.finding and self.replacing)
+    self.q.cur = self.q.text.len()
+    self.q.sel = 0
+    self.win.ui.focus = self.q
+    self.count() }
+  fn find_close() { self.finding = false
+    self.replacing = false
+    if self.tab { self.tab.ed.marks = ""
+      self.win.ui.focus = self.tab.ed } }
+  fn count() { let t = self.tab, key = "{t.ed.version}/{self.q.text}"
+    if self.counted != key { self.counted = key
+      self.places = t.ed.places(self.q.text) }
+    t.ed.marks = self.q.text }
+  fn find_next(d) { self.count()
+    let l = self.places, ed = self.tab.ed, n = l.len()
+    if n == 0 { return null }
+    let q = ed.range() ?? [ed.r, ed.c, ed.r, ed.c], at = -1
+    if d > 0 { for i, p in l { if p[0] > q[2] or (p[0] == q[2] and p[1] >= q[3]) { at = i
+          break } }
+      if at < 0 { at = 0 } }
+    else { for i, p in l { if p[0] < q[0] or (p[0] == q[0] and p[1] < q[1]) { at = i } }
+      if at < 0 { at = n - 1 } }
+    self.at = at
+    ed.go(l[at][0], l[at][1], l[at][2]) }
+  fn replace_one() { let ed = self.tab.ed, q = self.q.text
+    if q != "" and ed.selected().lower() == q.lower() { ed.insert(self.r.text) }
+    self.find_next(1) }
+  fn replace_all() { self.count()
+    let ed = self.tab.ed, l = self.places, n = l.len(), w = self.q.text.len()
+    if n == 0 { return null }
+    ed.snapshot("")
+    ed.touch(0)
+    ed.sel = null
+    let i = 0
+    while i < n { let row = l[i][0], line = ed.lines[row], out = [], from = 0
+      while i < n and l[i][0] == row { out.push(line.sub(from, l[i][1]))
+        from = l[i][2]
+        i += 1 }
+      out.push(line.sub(from))
+      ed.lines[row] = out.join(self.r.text) }
+    ed.c = min(ed.c, ed.lines[ed.r].len())
+    self.counted = null
+    self.say(tr("แทนที่แล้ว", "Replaced"), tr("{n} แห่ง", "{n} places")) }
+  fn go_line() { if !self.tab { return null }
+    self.win.ask(tr("ไปที่บรรทัด", "Go to Line"), "1 – {self.tab.ed.lines.len()}", [tr("ยกเลิก", "Cancel"), tr("ไป", "Go")], fn(i, t) { let n = num((t ?? "").trim())
+      if i == 1 and n != null { self.tab.ed.go(clamp(floor(n) - 1, 0, self.tab.ed.lines.len() - 1), 0) } }, str(self.tab.ed.r + 1)) }
+
+  // ---------------------------------------------------------------- search in the folder
+  fn big_open(by_name) { self.side = "search"
+    self.by_name = by_name
+    let s = self.tab and !by_name ? self.tab.ed.selected() : ""
+    if s != "" and !s.has("\n") { self.big.text = s }
+    self.big.cur = self.big.text.len()
+    self.big.sel = 0
+    self.win.ui.focus = self.big }
+  fn search() { if self.job { self.job.kill() }
+    self.hits = []
+    self.rest = ""
+    self.job = null
+    self.asked = self.big.text
+    self.hits_at.y = 0
+    let q = self.big.text
+    if q.len() < 2 { return null }
+    self.interval = 60
+    let skip = ["grep", "-rnIiF", "-s", "-m", "60"]
+    if self.by_name { self.job = sys.spawn(["find", ".", "(", "-name", ".git", "-o", "-name", "node_modules", "-o", "-name", "__pycache__", ")", "-prune", "-o", "-type", "f", "-print"], self.root) }
+    else { for d in skipped.keys() { skip.push("--exclude-dir=" + d) }
+      skip.extend(["-e", q, "."])
+      self.job = sys.spawn(skip, self.root) }
+    if self.job { self.job.close() } }
+  fn read_hits() { let j = self.job, t = self.rest + j.read(), ended = j.done(), low = self.big.text.lower()
+    if ended { t += j.read() }
+    let l = t.split("\n")
+    self.rest = ended ? "" : l.pop()
+    for s in l { if s.starts("./") { s = s.sub(2) }
+      if s == "" { continue }
+      if self.by_name { if s.lower().has(low) { self.hits.push({path: s, row: 0, text: core.base_name(s), sub: core.dir_name("/" + s).sub(1)}) } }
+      else { let m = s.split(":")
+        if m.len() >= 3 and num(m[1]) != null { let text = s.sub(m[0].len() + m[1].len() + 2)
+          self.hits.push({path: m[0], row: num(m[1]) - 1, text: text.trim().sub(0, 160), sub: "{core.base_name(m[0])}:{m[1]}"}) } }
+      if self.hits.len() >= 500 { break } }
+    if self.hits.len() >= 500 { j.kill()
+      ended = true }
+    if ended { self.job = null
+      self.interval = 1500 }
+    return true }
+  fn go_hit(h) { let t = self.load(core.join(self.root, h.path))
+    if t and !self.by_name { let i = t.ed.lines[min(h.row, t.ed.lines.len() - 1)].lower().find(self.big.text.lower()) ?? 0
+      i = max(0, i)
+      t.ed.go(h.row, i, i + self.big.text.len()) } }
+
+  // ---------------------------------------------------------------- terminal and running
+  fn terminal(show = null) { self.panel = show ?? !self.panel
+    if self.panel and !self.term { self.term = termview.Terminal(self.win, {cmd: [sys.env("SHELL") ?? "/bin/bash", "-l"], cwd: self.root}, self.win.h - 200)
+      self.term.wait = false
+      self.term.quiet = true
+      self.term.on_end = fn() { self.term.closing()
+        self.term = null
+        self.live = false
+        self.panel = false
+        self.win.redraw() } }
+    self.live = self.term != null
+    self.win.ui.focus = self.panel ? self.term : self.tab ? self.tab.ed : null }
+  fn run() { let t = self.tab
+    if !t { return null }
+    self.save(t, fn() { let e = core.ext(t.name).lower(), p = quote(t.path), tool = null, line = null
+      for c in t.path.chars() { if ord(c) < 32 { return self.say(tr("รันไม่ได้", "Cannot run"), t.name) } }   // a control character would reach the shell as a key
+      if t.lang == "py" { e = "py" } else if t.lang == "sh" { e = "sh" }
+      if e == "wv" { let s = t.ed.text()
+        if s.has("fn start(") and s.has("let app") { return core.hooks.launch("studio", t.path) }
+        line = "wavy " + p }
+      else if e == "html" or e == "htm" { return core.hooks.launch("browser", "file://" + t.path) }
+      else if e == "c" or t.lang == "cpp" { let cc = e == "c" ? "gcc" : "g++", out = "/tmp/" + (t.name.split(".")[0].replace("'", "") + ".out")
+        tool = [cc, "build-base"]
+        line = "{cc} -Wall -g -o {quote(out)} {p} && {quote(out)}" }
+      else if e == "rs" { let out = "/tmp/" + (t.name.split(".")[0].replace("'", "") + ".out")
+        tool = ["rustc", "rust"]
+        line = "rustc -o {quote(out)} {p} && {quote(out)}" }
+      else if t.lang == "make" { tool = ["make", "make"]
+        line = "make -C " + quote(core.dir_name(t.path)) }
+      else if runners.has(e) { let r = runners[e]
+        tool = [r[0].split(" ")[0], r.len() > 1 ? r[1] : r[0]]
+        line = r[0] + " " + p }
+      if !line { return self.say(tr("ยังรันไฟล์ชนิดนี้ไม่ได้", "This kind of file cannot be run"), t.name) }
+      self.terminal(true)
+      let have = tool == null or ["/usr/bin/", "/bin/", "/usr/local/bin/", H + "/.local/bin/"].filter(fn(d) => fs.exists(d + tool[0])).len() > 0
+      if have { self.term.term.send(" clear; " + line + "\r") }
+      else { self.say(tr("ยังไม่ได้ติดตั้ง {tool[0]}", "{tool[0]} is not installed"), tr("กด Enter ในเทอร์มินัลเพื่อติดตั้ง", "Press Enter in the terminal to install it"))
+        self.term.term.send(" sudo apk add " + tool[1]) } }) }
+
+  // ---------------------------------------------------------------- the clock, keys and menus
+  fn tick(now) { let ch = false
+    if self.term { ch = self.term.tick(now) and self.panel }
+    if self.job { ch = self.read_hits() or ch }
+    if now - (self.seen ?? 0) > 1500 { self.seen = now
+      if self.side == "files" { self.scan() }
+      let t = self.tab
+      if t and t.path and !t.dirty() { let s = fs.stat(t.path)
+        if s and s.time != t.time and s.size <= MOST { let text = fs.read(t.path)   // changed by another program
+          if text != null and !text.has("\0") { let r = t.ed.r, c = t.ed.c, y = t.ed.scroll.y
+            t.crlf = text.has("\r\n")
+            t.ed.set_text(text)
+            t.ed.move(r, c, false)
+            t.ed.scroll.y = y
+            t.saved = 0
+            t.time = s.time
+            self.counted = null
+            ch = true } } } }
+    return ch }
+  fn key(e) { let mod = e.ctrl or e.cmd, k = e.key, focus = self.win.ui.focus, in_term = self.panel and self.term and focus == self.term, ed = self.tab ? self.tab.ed : null
+    if mod and k == "`" { if self.panel and !in_term { self.win.ui.focus = self.term } else { self.terminal() }
+      return true }
+    if k == "f5" { self.run()
+      return true }
+    if in_term { return self.term.key(e) }
+    if mod and e.shift { match k {
+        "f" => { self.big_open(false)
+          return true }
+        "k" => { return true }
+        "tab" => { self.step(-1)
+          return true } } }
+    else if mod { match k {
+        "s" => { self.save()
+          return true }
+        "n" => { self.fresh()
+          return true }
+        "w" => { if self.tab { self.shut(self.tab) } else { self.win.close() }
+          return true }
+        "f" => { self.find_open()
+          return true }
+        "h" => { self.find_open(true)
+          return true }
+        "g" => { self.go_line()
+          return true }
+        "p" => { self.big_open(true)
+          return true }
+        "b" => { self.side = self.side ? null : "files"
+          return true }
+        "tab" => { self.step(1)
+          return true }
+        "=", "+" => { self.zoom(1)
+          return true }
+        "-" => { self.zoom(-1)
+          return true }
+        "0" => { self.zoom(0)
+          return true } } }
+    if self.finding and k == "esc" { self.find_close()
+      return true }
+    if self.finding and k == "f3" { self.find_next(e.shift ? -1 : 1)
+      return true }
+    if self.replacing and k == "tab" and (focus == self.q or focus == self.r) { self.win.ui.focus = focus == self.q ? self.r : self.q
+      return true }
+    if ed and focus == ed { if mod and k == "/" { ed.comment()
+        return true }
+      if mod and k == "d" { ed.double_lines()
+        return true }
+      if e.alt and (k == "up" or k == "down") { ed.shift_lines(k == "up" ? -1 : 1)
+        return true } }
+    return false }
+  fn menus() { let t = self.tab, ed = t ? t.ed : null, off = t == null
+    let names = syntax.langs.keys().map(fn(id) => {label: syntax.langs[id].name, check: t != null and t.lang == id, off, action: fn() { self.set_lang(t, id) }})
+    return [
+      {title: tr("ไฟล์", "File"), items: [{label: tr("ไฟล์ใหม่", "New File"), key: "Ctrl N", action: fn() { self.fresh() }}, {label: tr("เปิดโฟลเดอร์…", "Open Folder…"), action: fn() { self.ask_folder() }}, {label: tr("ค้นหาไฟล์…", "Find File…"), key: "Ctrl P", action: fn() { self.big_open(true) }}, {sep: true},
+          {label: tr("บันทึก", "Save"), key: "Ctrl S", off, action: fn() { self.save() }}, {label: tr("บันทึกเป็น…", "Save As…"), off, action: fn() { self.save_as(t) }}, {label: tr("ปิดแท็บ", "Close Tab"), key: "Ctrl W", off, action: fn() { self.shut(t) }}]},
+      {title: tr("แก้ไข", "Edit"), items: [{label: tr("เลิกทำ", "Undo"), key: "Ctrl Z", off, action: fn() { ed.swap(ed.undo, ed.redo) }}, {label: tr("ทำซ้ำ", "Redo"), key: "Ctrl Y", off, action: fn() { ed.swap(ed.redo, ed.undo) }}, {sep: true},
+          {label: tr("ค้นหา", "Find"), key: "Ctrl F", off, action: fn() { self.find_open() }}, {label: tr("ค้นหาและแทนที่", "Replace"), key: "Ctrl H", off, action: fn() { self.find_open(true) }}, {label: tr("ค้นหาทั้งโฟลเดอร์", "Find in Folder"), key: "Ctrl Shift F", action: fn() { self.big_open(false) }}, {label: tr("ไปที่บรรทัด…", "Go to Line…"), key: "Ctrl G", off, action: fn() { self.go_line() }}, {sep: true},
+          {label: tr("ใส่หรือเอาหมายเหตุออก", "Toggle Comment"), key: "Ctrl /", off, action: fn() { ed.comment() }}, {label: tr("ทำบรรทัดซ้ำ", "Duplicate Line"), key: "Ctrl D", off, action: fn() { ed.double_lines() }}, {label: tr("ย้ายบรรทัดขึ้น", "Move Line Up"), key: "Alt ↑", off, action: fn() { ed.shift_lines(-1) }}, {label: tr("ย้ายบรรทัดลง", "Move Line Down"), key: "Alt ↓", off, action: fn() { ed.shift_lines(1) }}]},
+      {title: tr("มุมมอง", "View"), items: [{label: tr("แถบไฟล์", "Side Bar"), key: "Ctrl B", check: self.side != null, action: fn() { self.side = self.side ? null : "files" }}, {label: tr("เทอร์มินัล", "Terminal"), key: "Ctrl `", check: self.panel, action: fn() { self.terminal() }}, {sep: true},
+          {label: tr("ตัวหนังสือใหญ่ขึ้น", "Larger Text"), key: "Ctrl +", action: fn() { self.zoom(1) }}, {label: tr("ตัวหนังสือเล็กลง", "Smaller Text"), key: "Ctrl -", action: fn() { self.zoom(-1) }}]},
+      {title: tr("ภาษา", "Language"), items: names},
+      {title: tr("รัน", "Run"), items: [{label: tr("รันไฟล์นี้", "Run File"), key: "F5", off, action: fn() { self.run() }}]}] }
+
+  // ---------------------------------------------------------------- drawing
+  fn draw_side(u, w, h) { let g = u.g, c = core.c, y = 44
+    g.fill(0, y, w, h - y, c.side ?? c.bar)
+    let pick = u.segments(10, y + 8, w - 20, 26, [tr("ไฟล์", "Files"), tr("ค้นหา", "Search")], self.side == "files" ? 0 : 1)
+    if pick == 0 and self.side != "files" { self.side = "files" } else if pick == 1 and self.side != "search" { self.big_open(false) }
+    y += 42
+    if self.side == "files" {
+      if u.hit(8, y, w - 16, 26) { self.win.menu(8, y + 28, self.folder_menu()) }
+      if u.hov { g.rect(8, y, w - 16, 26, 6, c.hover) }
+      u.label(16, y + 13, w - 50, core.base_name(self.root) == "" ? "/" : core.base_name(self.root), 12.5, c.text2, 600)
+      icons.glyph(g, "down", w - 32, y + 5, 16, c.text2)
+      y += 30
+      let L = 24, area = h - y, n = self.rows.len(), over = u.inside(0, y, w - 12, area)
+      u.scroll(self.tree_at, 0, y, w, area, n * L + 12)
+      let sy = self.tree_at.y, picked = null, first = max(0, floor(sy / L))
+      for i in first..min(n, first + ceil(area / L) + 1) { let it = self.rows[i], ry = y + i * L - sy, x = 12 + it.deep * 13, on = self.tab and self.tab.path == it.path
+        if u.hit(6, ry, w - 18, L, it.path) { if it.dir { if self.open_dirs.has(it.path) { self.open_dirs.remove(it.path) } else { self.open_dirs[it.path] = true }
+            self.scan() } else { self.load(it.path) } }
+        if on { g.rect(6, ry, w - 12, L, 6, c.press) } else if u.hov { g.rect(6, ry, w - 12, L, 6, c.hover) }
+        if u.right_clicked(6, ry, w - 18, L) { picked = it }
+        if it.dir { icons.glyph(g, self.open_dirs.has(it.path) ? "down" : "right", x - 2, ry + 5, 14, c.text3)
+          icons.glyph(g, "folder", x + 11, ry + 4, 16, c.accent) }
+        else { icons.glyph(g, "doc", x + 11, ry + 4, 16, c.text3) }
+        u.label(x + 32, ry + L / 2, w - x - 46, it.name, 12.5, c.text, on ? 600 : 400) }
+      u.end_scroll(self.tree_at)
+      if picked { self.win.menu(u.mx, u.my, self.tree_menu(picked)) } else if over and u.right_clicked(0, y, w - 12, area) { self.win.menu(u.mx, u.my, self.tree_menu(null)) }
+      if n == 0 { u.label(16, y + 16, w - 30, tr("โฟลเดอร์ว่าง", "Empty folder"), 12.5, c.text3) }
+    } else {
+      let res = u.field(self.big, 10, y, w - 20, 28, self.by_name ? tr("ชื่อไฟล์", "File name") : tr("ข้อความในไฟล์", "Text in files"), {glyph: "search"})
+      if res == "change" { self.search_at = time.now()
+        self.win.after(260, fn() { if time.now() - self.search_at >= 250 { self.search() } }) }
+      else if res == "enter" { if self.hits.len() > 0 and self.asked == self.big.text { self.go_hit(self.hits[0]) } else { self.search() } }
+      y += 34
+      let mode = u.segments(10, y, w - 20, 24, [tr("ข้อความ", "Text"), tr("ชื่อไฟล์", "Names")], self.by_name ? 1 : 0)
+      if mode != null and (mode == 1) != self.by_name { self.by_name = mode == 1
+        self.search() }
+      y += 32
+      let n = self.hits.len(), L = 40, area = h - y
+      if n == 0 { u.label(16, y + 12, w - 30, self.job ? tr("กำลังค้นหา…", "Searching…") : self.big.text.len() < 2 ? tr("พิมพ์อย่างน้อยสองตัว", "Type two letters or more") : tr("ไม่พบ", "Nothing found"), 12.5, c.text3) }
+      u.scroll(self.hits_at, 0, y, w, area, n * L + 8)
+      let first = max(0, floor(self.hits_at.y / L))
+      for i in first..min(n, first + ceil(area / L) + 1) { let q = self.hits[i], ry = y + i * L - self.hits_at.y
+        if u.hit(6, ry, w - 18, L - 2, "hit{i}") { self.go_hit(q) }
+        if u.hov { g.rect(6, ry, w - 12, L - 2, 6, c.hover) }
+        u.label(14, ry + 12, w - 30, q.text, 12.5)
+        u.label(14, ry + 28, w - 30, q.sub, 11, c.text3) }
+      u.end_scroll(self.hits_at)
+    }
+    g.fill(w - 1, 44, 1, h - 44, c.line) }
+  fn draw_tabs(u, x, y, w) { let g = u.g, c = core.c, n = self.tabs.len(), tw = clamp(floor(w / max(1, n)), 40, 170), shut = null
+    g.fill(x, y, w, 32, c.bar)
+    for i, t in self.tabs.copy() { let tx = x + i * tw, on = t == self.tab
+      if tx + tw > x + w + 1 and !on { continue }
+      if tx + tw > x + w { tx = x + w - tw }
+      if on { g.fill(tx, y, tw, 32, c.code) }
+      let over = u.inside(tx, y, tw, 32)
+      if (on or over) and tw > 70 { if u.icon_button(tx + tw - 25, y + 6, 20, "close") { shut = t } }
+      if u.hit(tx, y, tw, 32, t) and !shut { self.show(t) }
+      if !on and u.hov { g.fill(tx, y, tw, 32, c.hover) }
+      if t.dirty() and !over { g.circle(tx + tw - 15, y + 16, 3.5, c.accent) }
+      u.label(tx + 12, y + 16, tw - (tw > 70 ? 42 : 16), t.name, 12.5, on ? c.text : c.text2, on ? 500 : 400)
+      g.fill(tx + tw - 1, y + 7, 1, 18, c.line)
+      if on { g.fill(tx, y, tw, 2, c.accent) } }
+    g.fill(x, y + 31, w, 1, c.line)
+    if shut { self.shut(shut) } }
+  fn draw_find(u, x, y, w) { let g = u.g, c = core.c, h = self.replacing ? 72 : 40, fw = min(300, w - 210)
+    g.fill(x, y, w, h, c.bar)
+    g.fill(x, y + h - 1, w, 1, c.line)
+    let back = u.key("shift+enter"), res = u.field(self.q, x + 10, y + 6, fw, 28, tr("ค้นหาในไฟล์นี้", "Find in this file"), {glyph: "search", keep: true})
+    self.count()
+    if res == "change" { self.at = null }
+    if back { self.find_next(-1) } else if res == "enter" { self.find_next(1) }
+    let n = self.places.len()
+    u.text(x + fw + 20, y + 20, self.q.text == "" ? "" : n == 0 ? tr("ไม่พบ", "None") : self.at == null ? tr("{n} แห่ง", "{n} found") : "{min(self.at + 1, n)} / {n}", 12, c.text2)
+    if u.icon_button(x + w - 94, y + 7, 26, "up", n > 0) { self.find_next(-1) }
+    if u.icon_button(x + w - 66, y + 7, 26, "down", n > 0) { self.find_next(1) }
+    if u.icon_button(x + w - 36, y + 7, 26, "close") { self.find_close() }
+    if self.replacing { if u.field(self.r, x + 10, y + 38, fw, 28, tr("แทนที่ด้วย", "Replace with"), {glyph: "edit", keep: true}) == "enter" { self.replace_one() }
+      if u.button(x + fw + 18, y + 38, 76, 28, tr("แทนที่", "Replace")) { self.replace_one() }
+      if u.button(x + fw + 100, y + 38, 76, 28, tr("ทั้งหมด", "All")) { self.replace_all() } }
+    return h }
+  fn draw(u) {
+    let g = u.g, c = core.c, w = u.w, h = u.h, t = self.tab, sw = self.side ? self.sw : 0
+    u.titlebar(t ? t.name + (t.dirty() ? tr("  — แก้ไขแล้ว", "  — edited") : "") : core.base_name(self.root), 44)
+    if u.icon_button(12, 8, 28, "side", true, null, self.side != null) { self.side = self.side ? null : "files" }
+    if u.icon_button(u.right - 34, 8, 28, "play", t != null, c.green) { self.run() }
+    if u.icon_button(u.right - 66, 8, 28, "terminal", true, null, self.panel) { self.terminal() }
+    if u.icon_button(u.right - 98, 8, 28, "save", t != null and t.dirty()) { self.save() }
+    let ph = self.panel and self.term ? clamp(self.ph, 90, h - 220) : 0, foot = 24, x = sw, ew = w - sw, y = 44
+    if self.side { self.draw_side(u, sw, h) }
+    if self.tabs.len() > 0 { self.draw_tabs(u, x, y, ew)
+      y += 32 }
+    if t and self.finding { y += self.draw_find(u, x, y, ew) }
+    let eh = h - foot - ph - y
+    g.fill(x, y, ew, eh, c.code)
+    if self.tab { t = self.tab
+      g.clip(x, y, ew, eh)
+      t.ed.draw(u, x, y, ew, eh)
+      g.noclip()
+      if u.right_clicked(x, y, ew, eh) { self.win.menu(u.mx, u.my, [{label: tr("ตัด", "Cut"), action: fn() { t.ed.key({key: "x", ctrl: true, text: ""}) }}, {label: tr("คัดลอก", "Copy"), action: fn() { t.ed.key({key: "c", ctrl: true, text: ""}) }}, {label: tr("วาง", "Paste"), action: fn() { t.ed.key({key: "v", ctrl: true, text: ""}) }}, {sep: true}, {label: tr("ใส่หรือเอาหมายเหตุออก", "Toggle Comment"), action: fn() { t.ed.comment() }}, {label: tr("รันไฟล์นี้", "Run File"), action: fn() { self.run() }}]) } }
+    else { let cx = x + ew / 2, cy = y + eh / 2
+      u.text(cx, cy - 46, tr("เลือกไฟล์จากด้านซ้าย หรือเริ่มไฟล์ใหม่", "Pick a file on the left, or start a new one"), 15, c.text2, 500, 1)
+      u.text(cx, cy - 22, tr("Ctrl P ค้นหาไฟล์   ·   Ctrl ` เทอร์มินัล", "Ctrl P finds files   ·   Ctrl ` opens the terminal"), 12.5, c.text3, 400, 1)
+      if u.button(cx - 60, cy + 4, 120, 32, tr("ไฟล์ใหม่", "New File"), "primary") { self.fresh() } }
+    if ph > 0 { let py = h - foot - ph
+      if u.drag(x, py - 3, ew, 7, "panel") { self.ph = clamp(h - foot - u.my, 90, h - 220) }
+      if u.inside(x, py - 3, ew, 7) { u.cursor = "resize" }
+      if u.ev and u.ev.type == "down" and u.inside(x, py + 4, ew, ph - 4) { u.focus = self.term }
+      self.term.idle = u.focus != self.term
+      self.term.draw(u, x, py, ew, ph)
+      if u.icon_button(x + ew - 32, py + 5, 24, "close", true, 0x9aa3b2) { self.terminal(false) }
+      g.fill(x, py, ew, 1, c.line) }
+    let fy = h - foot
+    g.fill(x, fy, ew, foot, c.bar)
+    g.fill(x, fy, ew, 1, c.line)
+    if t { u.label(x + 12, fy + 12, ew - 330, t.path ? tidy(t.path) : tr("ยังไม่ได้บันทึก", "Not saved yet"), 11.5, c.text2)
+      let lang = syntax.langs[t.lang].name, info = tr("บรรทัด {t.ed.r + 1}  คอลัมน์ {t.ed.c + 1}", "Line {t.ed.r + 1}  Column {t.ed.c + 1}") + "     " + (t.tabs ? "Tab" : tr("เว้น {t.unit.len()}", "Spaces {t.unit.len()}")) + (t.crlf ? "     CRLF" : "") + "     " + lang
+      u.text(x + ew - 14, fy + 12, info, 11.5, c.text2, 400, 2) }
+  }
+}
+fn start(win, arg) => Code(win, arg)

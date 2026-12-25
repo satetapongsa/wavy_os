@@ -235,7 +235,7 @@ fn register(path, user) {
     registry[a.id] = a })
   return q.ok ? null : q.error
 }
-let builtin = ["files", "browser", "surf", "notes", "studio", "terminal", "calendar", "photos", "paint", "calc", "clock", "game", "monitor", "settings"]
+let builtin = ["files", "browser", "surf", "notes", "code", "studio", "terminal", "calendar", "photos", "paint", "calc", "clock", "game", "monitor", "settings"]
 fn load_apps() {
   for n in builtin { register("{sys_dir}/apps/{n}.wv", false) }
   scan_user_apps()
@@ -292,7 +292,7 @@ fn open_path(path) {
   if e == "wv" and core.dir_name(path) == core.home + "/Apps" { scan_user_apps()
     for id, a in registry { if a.path == path { return launch(id) } } }
   if st.size > 2000000 { return notify(tr("ไฟล์ใหญ่เกินไป", "File is too large"), core.base_name(path), "files") }
-  return launch("studio", path)
+  return launch(e == "wv" ? "studio" : "code", path)
 }
 
 // ================================================================ notifications and dialogs
@@ -569,7 +569,7 @@ fn toggle_layout() {
 }
 
 // ================================================================ dock
-let pinned = ["files", "launchpad", "browser", "notes", "studio", "terminal", "calendar", "photos", "settings"]
+let pinned = ["files", "launchpad", "browser", "code", "notes", "studio", "terminal", "calendar", "photos", "settings"]
 fn dock_ids() {
   let l = pinned.copy()
   for w in wins { if !w.dead and !l.has(w.app.id) { l.push(w.app.id) } }
