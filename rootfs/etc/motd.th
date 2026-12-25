@@ -1,0 +1,8 @@
+
+  Wavy OS 1.0
+
+  ค้นหาโปรแกรม     apk search <คำ>
+  ติดตั้งโปรแกรม     sudo apk add -U <ชื่อ>
+  อัปเดตระบบ      sudo apk upgrade -U
+  รันภาษา Wavy    wavy <ไฟล์.wv>
+

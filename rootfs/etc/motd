@@ -1,8 +1,7 @@
 
-  Wavy OS 1.0
+  Wavy OS 1.0 (text console)
 
-  ค้นหาโปรแกรม     apk search <คำ>
-  ติดตั้งโปรแกรม     sudo apk add -U <ชื่อ>
-  อัปเดตระบบ      sudo apk upgrade -U
-  รันภาษา Wavy    wavy <ไฟล์.wv>
+  Install programs   sudo apk add -U <name>
+  Desktop log        /var/log/wavy.log
+  Back to desktop    sudo reboot
 
