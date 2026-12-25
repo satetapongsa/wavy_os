@@ -8,7 +8,8 @@ RUN curl -fsSLO https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-${KVER}.tar.x
  && curl -fsSL https://cdn.kernel.org/pub/linux/kernel/v6.x/sha256sums.asc | grep " linux-${KVER}.tar.xz$" | sha256sum -c - \
  && tar xf linux-${KVER}.tar.xz && mv linux-${KVER} linux && rm *.tar.xz
 WORKDIR /src/linux
-COPY kernel/wavy.config /src/wavy.config
+COPY kernel/wavy.config kernel/vmwgfx-unload.patch /src/
+RUN patch -p1 < /src/vmwgfx-unload.patch
 RUN make x86_64_defconfig && ./scripts/kconfig/merge_config.sh -m .config /src/wavy.config && make olddefconfig \
  && grep -oE '^CONFIG_[A-Za-z0-9_]+=[ym]' /src/wavy.config | while read -r k; do grep -qx "$k" .config || echo "MISSING $k"; done
 RUN KBUILD_BUILD_USER=wavy KBUILD_BUILD_HOST=wavy-os make -j"$(nproc)" bzImage modules 2>&1 | tail -5 && test -f arch/x86/boot/bzImage
