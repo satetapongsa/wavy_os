@@ -29,11 +29,11 @@
         <vssd:VirtualSystemType>virtualbox-2.2</vssd:VirtualSystemType>
       </System>
       <Item>
-        <rasd:Caption>2 virtual CPUs</rasd:Caption>
+        <rasd:Caption>1 virtual CPU</rasd:Caption>
         <rasd:Description>Number of virtual CPUs</rasd:Description>
         <rasd:InstanceID>1</rasd:InstanceID>
         <rasd:ResourceType>3</rasd:ResourceType>
-        <rasd:VirtualQuantity>2</rasd:VirtualQuantity>
+        <rasd:VirtualQuantity>1</rasd:VirtualQuantity>
       </Item>
       <Item>
         <rasd:AllocationUnits>MegaBytes</rasd:AllocationUnits>
@@ -96,7 +96,7 @@
           <Order position="3" device="None"/>
           <Order position="4" device="None"/>
         </Boot>
-        <Display controller="VMSVGA" VRAMSize="128"/>
+        <Display controller="VBoxSVGA" VRAMSize="128"/>
         <Firmware/>
         <BIOS>
           <IOAPIC enabled="true"/>
@@ -125,7 +125,7 @@
           </StorageController>
         </StorageControllers>
         <RTC localOrUTC="UTC"/>
-        <CPU count="2">
+        <CPU count="1">
           <HardwareVirtExLargePages enabled="true"/>
           <PAE enabled="true"/>
           <LongMode enabled="true"/>
