@@ -1,0 +1,5 @@
+# Boot messages go to /run/boot.log so the screen stays clean
+::sysinit:/bin/sh -c '/sbin/openrc sysinit; /sbin/openrc boot' >/dev/null 2>&1
+::wait:/sbin/openrc default >/dev/null 2>&1
+::respawn:/system/bin/wavy-session
+::shutdown:/sbin/openrc shutdown

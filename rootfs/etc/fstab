@@ -1,0 +1,3 @@
+LABEL=WAVYROOT	/	ext4	rw,noatime	0 1
+LABEL=WAVYBOOT	/boot	vfat	rw,noatime,noauto,umask=0077	0 0
+tmpfs		/tmp	tmpfs	nosuid,nodev,mode=1777	0 0

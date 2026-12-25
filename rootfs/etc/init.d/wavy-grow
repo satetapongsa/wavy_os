@@ -1,0 +1,16 @@
+#!/sbin/openrc-run
+# Grows the system partition when the virtual disk was made larger.
+description="Use the whole disk"
+depend() { need localmount; }
+start() {
+	grep -qw wavy.live /proc/cmdline && return 0
+	dev=$(findmnt -no SOURCE /) || return 0
+	name=${dev##*/}; [ -e "/sys/class/block/$name/partition" ] || return 0
+	part=$(cat "/sys/class/block/$name/partition")
+	disk=$(basename "$(readlink -f "/sys/class/block/$name/..")")
+	total=$(cat "/sys/class/block/$disk/size"); first=$(cat "/sys/class/block/$name/start"); size=$(cat "/sys/class/block/$name/size")
+	[ $((total - first - size)) -gt 65536 ] || return 0
+	ebegin "Growing the system partition"
+	echo ',+' | sfdisk --no-reread --force -q -N "$part" "/dev/$disk" && partx -u "/dev/$disk" && resize2fs "$dev" >/dev/null 2>&1
+	eend 0
+}

@@ -1,0 +1,2 @@
+# The desktop user looks after this machine. Remove NOPASSWD: after setting a password with `sudo passwd wavy`.
+%wheel ALL=(ALL:ALL) NOPASSWD: ALL

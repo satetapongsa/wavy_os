@@ -1,0 +1,48 @@
+#!/bin/sh
+# Fills /rootfs with the complete Wavy OS system. Runs inside the image build.
+set -eu
+R=/rootfs
+mkdir -p $R/etc/apk
+cp /etc/apk/repositories $R/etc/apk/
+cp -r /etc/apk/keys $R/etc/apk/
+apk --root $R --initdb --no-cache add \
+	alpine-base openrc busybox-openrc busybox-mdev-openrc bash bash-completion shadow sudo tzdata ca-certificates \
+	coreutils findutils grep sed gawk diffutils patch tar gzip xz zstd zip unzip file less which \
+	util-linux util-linux-misc procps-ng psmisc lsof strace e2fsprogs e2fsprogs-extra dosfstools sfdisk partx rsync \
+	curl wget git openssh-client-default iproute2 iputils bind-tools nftables iptables \
+	nano vim htop tmux mandoc python3 gcompat libstdc++ \
+	virtualbox-guest-additions virtualbox-guest-additions-openrc ncurses-terminfo-base ncurses kbd
+cp -r /src/rootfs/. $R/
+chmod 755 $R/etc/init.d/wavy-grow $R/etc/acpi/PWRF/00000080
+chmod 440 $R/etc/sudoers.d/wavy
+chmod 644 $R/etc/fstab $R/etc/inittab
+# the desktop itself
+mkdir -p $R/system/bin $R/system/fonts
+cp -r /src/system/. $R/system/
+cp "/src/docs/คู่มือภาษา Wavy.md" $R/system/welcome/
+cp /out/wavy /out/wavy-session $R/system/bin/
+cp -L /usr/share/fonts/inter/InterVariable.ttf /usr/share/fonts/noto/NotoSansThai-Regular.ttf /usr/share/fonts/noto/NotoSansThai-Medium.ttf /usr/share/fonts/noto/NotoSansThai-SemiBold.ttf /usr/share/fonts/noto/NotoSansThai-Bold.ttf /usr/share/fonts/jetbrains-mono/JetBrainsMono-Regular.ttf /usr/share/fonts/jetbrains-mono/JetBrainsMono-Bold.ttf $R/system/fonts/
+chown -R 0:0 $R/system
+find $R/system -type d -exec chmod 755 {} + ; find $R/system -type f -exec chmod 644 {} +
+chmod 755 $R/system/bin/*
+ln -sf /system/bin/wavy $R/usr/bin/wavy
+# users: root is locked, the desktop user has administrator rights through sudo
+chroot $R addgroup -g 1000 wavy
+chroot $R adduser -D -u 1000 -G wavy -s /bin/bash -g "Wavy" wavy
+for g in wheel video input audio dialout cdrom; do chroot $R addgroup wavy $g; done
+chroot $R sh -c "getent group vboxsf >/dev/null && addgroup wavy vboxsf || true"
+chroot $R passwd -l root >/dev/null 2>&1 || true
+ln -sf /usr/share/zoneinfo/Asia/Bangkok $R/etc/localtime
+echo Asia/Bangkok > $R/etc/timezone
+# services
+on() { chroot $R rc-update -q add "$1" "$2"; }
+for s in devfs dmesg mdev; do on $s sysinit; done
+for s in hwclock sysctl hostname bootmisc syslog networking seedrng localmount root fsck; do on $s boot; done
+for s in acpid crond ntpd virtualbox-guest-additions wavy-grow; do on $s default; done
+for s in mount-ro killprocs savecache; do on $s shutdown; done
+sed -i 's/^#\?rc_parallel=.*/rc_parallel="NO"/; s/^#\?rc_logger=.*/rc_logger="YES"/' $R/etc/rc.conf
+sed -i 's/^#\?clock=.*/clock="UTC"/' $R/etc/conf.d/hwclock
+echo 'NTPD_OPTS="-N -p pool.ntp.org"' > $R/etc/conf.d/ntpd
+printf 'kernel.printk = 3 4 1 3\nvm.swappiness = 20\nnet.ipv4.ping_group_range = 0 2147483647\n' > $R/etc/sysctl.d/90-wavy.conf
+mkdir -p $R/boot $R/media $R/mnt $R/run $R/tmp
+rm -rf $R/var/cache/apk/* $R/dev/*
