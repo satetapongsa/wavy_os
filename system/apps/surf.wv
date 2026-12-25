@@ -187,11 +187,11 @@ type Surf {
     // toolbar last so the page scrolls under it
     g.fill(0, 0, w, top, c.bar)
     g.fill(0, top - 1, w, 1, c.line)
-    if u.icon_button(84, 10, 28, "back", self.back.len() > 0) { self.go(self.back, self.fwd) }
-    if u.icon_button(112, 10, 28, "forward", self.fwd.len() > 0) { self.go(self.fwd, self.back) }
-    if u.icon_button(w - 40, 10, 28, self.job ? "close" : "refresh", self.url != "") { if self.job { self.job.kill() } else { self.load(self.url, self.scroll.y) } }
-    let fw = min(620, w - 200)
-    if u.field(self.bar, max(148, (w - fw) / 2), 9, fw - max(0, 148 - (w - fw) / 2), 30, tr("ค้นหาหรือพิมพ์ที่อยู่เว็บ", "Search or enter an address"), {glyph: self.url.starts("https://") ? "check" : "search"}) == "enter" { self.visit(self.bar.text) }
+    if u.icon_button(10, 10, 28, "back", self.back.len() > 0) { self.go(self.back, self.fwd) }
+    if u.icon_button(38, 10, 28, "forward", self.fwd.len() > 0) { self.go(self.fwd, self.back) }
+    if u.icon_button(u.right - 32, 10, 28, self.job ? "close" : "refresh", self.url != "") { if self.job { self.job.kill() } else { self.load(self.url, self.scroll.y) } }
+    let fl = 76, fr = u.right - 40, fw = min(620, fr - fl)
+    if u.field(self.bar, fl + (fr - fl - fw) / 2, 9, fw, 30, tr("ค้นหาหรือพิมพ์ที่อยู่เว็บ", "Search or enter an address"), {glyph: self.url.starts("https://") ? "check" : "search"}) == "enter" { self.visit(self.bar.text) }
     if self.job { let t = time.now() / 700 % 1
       g.rect(w * t - 90, top - 3, 180, 3, 1.5, c.accent) }
   }

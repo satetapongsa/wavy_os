@@ -121,11 +121,11 @@ fn draw_window(w, ev = null) {
   u.finish()
   w.surf.noclip()
   let g = w.surf, on = focused or w.lights, grey = core.settings.dark ? 0x565a64 : 0xcfd2d8
-  for i, col in [0xff5f57, 0xfebb2e, 0x2ac840] {
-    let cx = 20 + i * 20
+  for i, col in [0xfebb2e, 0x2ac840, 0xff5f57] {   // minimise, zoom, close: at the right end of the title bar
+    let cx = w.w - 60 + i * 20
     g.circle(cx, 20, 6.5, on ? gfx.mix(col, 0x000000, 0.14) : gfx.mix(grey, 0x000000, 0.1))
     g.circle(cx, 20, 5.8, on ? col : grey)
-    if w.lights { g.stroke(["M-2.4 -2.4 L2.4 2.4 M2.4 -2.4 L-2.4 2.4", "M-3 0 L3 0", w.full ? "M-3 0 L3 0 M0 -3 L0 3" : "M-2.6 2.6 L2.6 -2.6 M-0.4 -2.8 L2.8 -2.8 L2.8 0.4 M0.4 2.8 L-2.8 2.8 L-2.8 -0.4"][i], cx, 20, 1, 1.2, 0x99000000) }
+    if w.lights { g.stroke(["M-3 0 L3 0", w.full ? "M-3 0 L3 0 M0 -3 L0 3" : "M-2.6 2.6 L2.6 -2.6 M-0.4 -2.8 L2.8 -2.8 L2.8 0.4 M0.4 2.8 L-2.8 2.8 L-2.8 -0.4", "M-2.4 -2.4 L2.4 2.4 M2.4 -2.4 L-2.4 2.4"][i], cx, 20, 1, 1.2, 0x99000000) }
   }
   w.dirty = u.again
   if !w.min { dmg(w.x, w.y, w.w, w.h) }
@@ -1005,6 +1005,8 @@ fn send(w, e) {   // deliver an event to a window
 }
 fn set_cursor(n) { if n != mouse.cursor { mouse.cursor = n
     screen.cursor(n) } }
+// which window button is at this point of the window: 0 minimise, 1 zoom, 2 close, or -1
+fn light_at(w, lx, ly) => ly >= 8 and ly < 32 and lx >= w.w - 71 and lx < w.w - 8 ? clamp(floor((lx - w.w + 70) / 20), 0, 2) : -1
 fn on_move(e) {
   mouse.x = e.x
   mouse.y = e.y
@@ -1083,7 +1085,7 @@ fn on_move(e) {
   mouse.hover = w
   let ed = edge(w, e.x, e.y)
   if ed != "" { return set_cursor(ed == "l" or ed == "r" ? "hresize" : "resize") }
-  let lx = e.x - w.x, ly = e.y - w.y, lights = lx >= 10 and lx < 72 and ly >= 10 and ly < 30
+  let lx = e.x - w.x, ly = e.y - w.y, lights = light_at(w, lx, ly) >= 0
   if lights != w.lights { w.lights = lights
     w.dirty = true }
   let u = w.ui, before = u.rects.index(true)
@@ -1146,7 +1148,7 @@ fn on_down(e) {
   if ed != "" and e.button == 0 { mouse.grab = {kind: "size", w, e: ed, sx: e.x, sy: e.y, r: [w.x, w.y, w.w, w.h], want: [w.w, w.h]}
     return null }
   let lx = e.x - w.x, ly = e.y - w.y
-  if e.button == 0 and lx >= 10 and lx < 72 and ly >= 10 and ly < 30 { mouse.grab = {kind: "light", w, i: floor((lx - 10) / 20.7)}
+  if e.button == 0 and light_at(w, lx, ly) >= 0 { mouse.grab = {kind: "light", w, i: light_at(w, lx, ly)}
     return null }
   send(w, e)
   if w.dead { return null }
@@ -1179,7 +1181,7 @@ fn on_up(e) {
   if w.dead { return null }
   if g.kind == "app" { send(w, e) }
   else if g.kind == "light" { let lx = e.x - w.x, ly = e.y - w.y
-    if ly >= 10 and ly < 30 and floor((lx - 10) / 20.7) == g.i { if g.i == 0 { close_window(w, true) } else if g.i == 1 { minimize(w) } else if !w.app.fixed { zoom(w) } } }
+    if light_at(w, lx, ly) == g.i { if g.i == 2 { close_window(w, true) } else if g.i == 0 { minimize(w) } else if !w.app.fixed { zoom(w) } } }
   else if g.kind == "move" and g.snap != null and !w.app.fixed { tile(w, g.snap) }
 }
 fn on_scroll(e) {

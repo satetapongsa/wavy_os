@@ -57,6 +57,7 @@ type UI {
   fn begin(g, w, h, ev) {
     self.g = g
     self.w = w
+    self.right = w - 74     // the window buttons sit to the right of this
     self.h = h
     self.ev = ev
     self.n = 0

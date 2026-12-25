@@ -110,8 +110,8 @@ type Studio {
   fn draw(u) {
     let g = u.g, c = core.c, w = u.w, h = u.h
     u.titlebar(self.win.title + (self.dirty() ? tr("  — แก้ไขแล้ว", "  — edited") : ""), 44)
-    if u.icon_button(w - 42, 8, 28, self.job ? "stop" : "play", true, self.job ? c.red : c.green) { self.run() }
-    if u.icon_button(w - 74, 8, 28, "save", self.dirty()) { self.save() }
+    if u.icon_button(u.right - 34, 8, 28, self.job ? "stop" : "play", true, self.job ? c.red : c.green) { self.run() }
+    if u.icon_button(u.right - 66, 8, 28, "save", self.dirty()) { self.save() }
     let ph = self.panel ? floor(max(120, h * 0.3)) : 0, eh = h - 44 - ph
     g.fill(0, 44, w, eh, c.code)
     self.ed.draw(u, 0, 44, w, eh)

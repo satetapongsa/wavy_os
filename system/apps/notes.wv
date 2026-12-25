@@ -82,7 +82,7 @@ type Notes {
     if pick and pick != self.at { self.show(pick)
       u.redraw() }
     g.fill(sw, 0, 1, h, c.line)
-    if u.icon_button(w - 40, 7, 28, "trash") { self.drop() }
+    if u.icon_button(u.right - 32, 7, 28, "trash") { self.drop() }
     let d = core.local_date(self.at.time)
     g.text(sw + (w - sw) / 2, 20, "{d.day} {core.month_name(d.month)} {core.settings.lang == "th" ? d.year + 543 : d.year} {core.clock_text(d)}", 12, c.text3, 400, 1)
     self.ed.draw(u, sw + 12, 42, w - sw - 14, h - 44)

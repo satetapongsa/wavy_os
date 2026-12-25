@@ -1,7 +1,7 @@
 use core
 use icons
 use ui as uilib
-let app = {id: "files", name: "ไฟล์", name_en: "Files", w: 860, h: 520, min_w: 560, min_h: 320}
+let app = {id: "files", name: "ไฟล์", name_en: "Files", w: 860, h: 520, min_w: 620, min_h: 320}
 let tr = core.tr, H = core.home, TRASH = core.home + "/.Trash"
 fn title_of(p) {
   let names = {[H]: tr("บ้าน", "Home"), [H + "/Desktop"]: tr("เดสก์ท็อป", "Desktop"), [H + "/Documents"]: tr("เอกสาร", "Documents"), [H + "/Downloads"]: tr("ดาวน์โหลด", "Downloads"), [H + "/Pictures"]: tr("รูปภาพ", "Pictures"), [H + "/Apps"]: tr("แอปของฉัน", "My Apps"), [TRASH]: tr("ถังขยะ", "Trash"), "/": tr("ระบบ", "System")}
@@ -148,7 +148,7 @@ type Files {
     g.fill(0, 0, sw, h, c.side)
     g.fill(sw, 0, w - sw, h, c.bg)
     g.fill(sw, 0, 1, h, c.line)
-    let y = 46
+    let y = 24
     u.text(16, y, tr("รายการโปรด", "Favourites"), 11, c.text3, 600)
     y += 12
     for q in [[H, "home"], [H + "/Desktop", "desktop"], [H + "/Documents", "doc"], [H + "/Downloads", "download"], [H + "/Pictures", "picture"], [H + "/Apps", "apps"]] {
@@ -165,11 +165,11 @@ type Files {
     if u.icon_button(sw + 40, 9, 28, "forward", self.fwd.len() > 0) { self.back.push(self.path)
       self.go(self.fwd.pop(), false) }
     if u.icon_button(sw + 68, 9, 28, "up", self.path != "/") { self.go(core.dir_name(self.path)) }
-    let rx = w - 190
+    let rx = u.right - 184
     if u.field(self.find, rx, 9, 178, 28, tr("ค้นหา", "Search"), {glyph: "search"}) == "change" { self.reload() }
-    if u.icon_button(rx - 36, 9, 28, "plus") { self.new_folder() }
-    if u.icon_button(rx - 66, 9, 28, "list", true, null, self.mode == "list") { self.mode = "list" }
-    if u.icon_button(rx - 96, 9, 28, "grid", true, null, self.mode == "grid") { self.mode = "grid" }
+    if u.icon_button(rx - 34, 9, 28, "plus") { self.new_folder() }
+    if u.icon_button(rx - 64, 9, 28, "list", true, null, self.mode == "list") { self.mode = "list" }
+    if u.icon_button(rx - 94, 9, 28, "grid", true, null, self.mode == "grid") { self.mode = "grid" }
     g.text(sw + 106, 23, gfx.fit(title_of(self.path), rx - 106 - sw - 110, 15, 600), 15, c.text, 600)
     g.fill(sw + 1, 45, w - sw, 1, c.line)
     let top = 46, vh = h - top - 26, n = self.items.len(), hit_any = false

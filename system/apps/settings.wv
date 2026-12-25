@@ -37,7 +37,7 @@ type Settings {
     g.fill(0, 0, 200, h, c.side)
     g.fill(200, 0, w - 200, h, c.bg)
     g.fill(200, 0, 1, h, c.line)
-    for i, p in pages { let ry = 48 + i * 36, on = self.page == p[0]
+    for i, p in pages { let ry = 14 + i * 36, on = self.page == p[0]
       if u.hit(8, ry, 184, 33) { self.page = p[0]
         self.scroll.y = 0
         on = true

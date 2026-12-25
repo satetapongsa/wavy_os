@@ -25,8 +25,8 @@ type Calendar {
   fn draw(u) {
     let g = u.g, c = core.c, w = u.w, h = u.h, pw = 230, gw = w - pw, now = core.local_date()
     g.fill(0, 0, w, h, c.bg)
-    g.text(90, 32, core.month_name(self.m), 22, c.text, 700)
-    if gw > 330 { g.text(98 + gfx.measure(core.month_name(self.m), 22, 700), 32, core.settings.lang == "th" ? self.y + 543 : self.y, 22, c.text2, 400) }
+    g.text(18, 32, core.month_name(self.m), 22, c.text, 700)
+    if gw > 330 { g.text(26 + gfx.measure(core.month_name(self.m), 22, 700), 32, core.settings.lang == "th" ? self.y + 543 : self.y, 22, c.text2, 400) }
     if u.icon_button(gw - 44, 18, 28, "forward") { self.step(1) }
     if u.button(gw - 112, 18, 66, 28, tr("วันนี้", "Today")) { self.y = now.year
       self.m = now.month

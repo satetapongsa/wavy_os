@@ -47,8 +47,8 @@ type Paint {
     g.image(self.pic, x, y, pw, ph)
     if u.inside(x, y, pw, ph) { g.border(u.mx - sz * k / 2, u.my - sz * k / 2, max(3, sz * k), max(3, sz * k), sz * k / 2, 1, 0x90000000) }
     u.titlebar(self.win.title)
-    if u.icon_button(w - 40, 6, 28, "save") { self.save() }
-    if u.icon_button(w - 72, 6, 28, "undo", self.undo.len() > 0) { self.back() }
+    if u.icon_button(u.right - 32, 6, 28, "save") { self.save() }
+    if u.icon_button(u.right - 64, 6, 28, "undo", self.undo.len() > 0) { self.back() }
     let by = h - 54
     g.fill(0, by, w, 54, c.bar)
     g.fill(0, by, w, 1, c.line)

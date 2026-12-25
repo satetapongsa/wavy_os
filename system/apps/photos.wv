@@ -50,13 +50,13 @@ type Photos {
       let i = self.img, k = min(1, (w - 40) / i.w(), (h - 84) / i.h()), iw = floor(i.w() * k), ih = floor(i.h() * k), x = floor((w - iw) / 2), y = floor(44 + (h - 44 - ih) / 2)
       g.shadow(x, y + 5, iw, ih, 4, 16, 0.3)
       g.image(i, x, y, iw, ih, 1, 4)
-      if u.icon_button(84, 8, 28, "grid") { self.img = null
+      if u.icon_button(10, 8, 28, "grid") { self.img = null
         self.scan()
         self.win.set_title(tr("รูปภาพ", "Photos"))
         return u.redraw() }
-      if u.icon_button(w - 74, 8, 28, "back") { self.step(-1) }
-      if u.icon_button(w - 44, 8, 28, "forward") { self.step(1) }
-      if u.button(w - 226, 8, 144, 28, tr("ใช้เป็นภาพพื้นหลัง", "Set as Wallpaper")) { core.settings.picture = self.path
+      if u.icon_button(44, 8, 28, "back") { self.step(-1) }
+      if u.icon_button(72, 8, 28, "forward") { self.step(1) }
+      if u.button(u.right - 150, 8, 144, 28, tr("ใช้เป็นภาพพื้นหลัง", "Set as Wallpaper")) { core.settings.picture = self.path
         core.hooks.apply() }
       return null }
     let n = self.list.len(), cols = max(1, floor((w - 20) / 196)), pad = floor((w - cols * 196) / 2) + 8
