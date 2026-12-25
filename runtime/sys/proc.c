@@ -82,9 +82,12 @@ FN(m_stats) { // cpu counters, memory in bytes, uptime
   if ((b = wv_readfile("/proc/net/dev", &n, 1 << 20))) { double rx = 0, tx = 0; char *sv, *l = strtok_r(b, "\n", &sv); while (l) { char *c = strchr(l, ':'); if (c && !strstr(l, "lo:")) { double a[9] = {0}; sscanf(c + 1, "%lf %lf %lf %lf %lf %lf %lf %lf %lf", a, a + 1, a + 2, a + 3, a + 4, a + 5, a + 6, a + 7, a + 8); rx += a[0]; tx += a[8]; } l = strtok_r(NULL, "\n", &sv); } wv_set(m, "net_rx", V_NUM(rx)); wv_set(m, "net_tx", V_NUM(tx)); free(b); }
   return V_OBJ(m);
 }
-FN(m_net) { // address of the first connected network card
-  ObjMap *m = wv_map(); wv_set(m, "up", V_FALSE); wv_set(m, "ip", wv_cstr("")); struct ifaddrs *l; if (getifaddrs(&l)) return V_OBJ(m);
-  for (struct ifaddrs *a = l; a; a = a->ifa_next) { if (!a->ifa_addr || a->ifa_addr->sa_family != AF_INET || a->ifa_flags & IFF_LOOPBACK || !(a->ifa_flags & IFF_RUNNING) || !strncmp(a->ifa_name, "docker", 6) || !strncmp(a->ifa_name, "br-", 3) || !strncmp(a->ifa_name, "veth", 4)) continue; char h[64]; if (getnameinfo(a->ifa_addr, sizeof(struct sockaddr_in), h, sizeof h, NULL, 0, NI_NUMERICHOST)) continue; wv_set(m, "up", V_TRUE); wv_set(m, "ip", wv_cstr(h)); wv_set(m, "name", wv_cstr(a->ifa_name)); break; }
+FN(m_net) { // address of the first connected network card, and what kinds of card there are
+  ObjMap *m = wv_map(); DIR *d = opendir("/sys/class/net"); struct dirent *e; char p[320]; ObjList *cards = wv_list(); wv_set(m, "cards", V_OBJ(cards));
+  while (d && (e = readdir(d))) { if (e->d_name[0] == '.') continue; snprintf(p, sizeof p, "/sys/class/net/%s/phy80211", e->d_name); bool air = !access(p, F_OK); snprintf(p, sizeof p, "/sys/class/net/%s/device", e->d_name); if (!air && access(p, F_OK)) continue; size_t k; snprintf(p, sizeof p, "/sys/class/net/%s/carrier", e->d_name); char *b = wv_readfile(p, &k, 64); ObjMap *q = wv_map(); wv_push_item(cards, V_OBJ(q)); wv_set(q, "name", wv_cstr(e->d_name)); wv_set(q, "wifi", V_BOOL(air)); wv_set(q, "link", V_BOOL(b && b[0] == '1')); wv_set(q, "ip", wv_cstr("")); free(b); }
+  if (d) closedir(d); wv_set(m, "up", V_FALSE); wv_set(m, "ip", wv_cstr("")); struct ifaddrs *l; if (getifaddrs(&l)) return V_OBJ(m);
+  for (struct ifaddrs *a = l; a; a = a->ifa_next) { if (!a->ifa_addr || a->ifa_addr->sa_family != AF_INET || a->ifa_flags & IFF_LOOPBACK || !(a->ifa_flags & IFF_RUNNING) || !strncmp(a->ifa_name, "docker", 6) || !strncmp(a->ifa_name, "br-", 3) || !strncmp(a->ifa_name, "veth", 4)) continue; char h[64]; if (getnameinfo(a->ifa_addr, sizeof(struct sockaddr_in), h, sizeof h, NULL, 0, NI_NUMERICHOST)) continue; for (int i = 0; i < cards->count; i++) { Value nm; ObjMap *q = AS_MAP(cards->v[i]); if (wv_map_get(q, wv_cstr("name"), &nm) && !strcmp(AS_CSTR(nm), a->ifa_name)) wv_set(q, "ip", wv_cstr(h)); }
+    Value was; if (wv_map_get(m, wv_cstr("up"), &was) && !IS_FALSEY(was)) continue; wv_set(m, "up", V_TRUE); wv_set(m, "ip", wv_cstr(h)); wv_set(m, "name", wv_cstr(a->ifa_name)); }
   freeifaddrs(l); return V_OBJ(m);
 }
 FN(m_procs) {
@@ -103,7 +106,7 @@ FN(m_ask) { // ask([word, ...]): send a request to the session; the words are jo
   for (int i = 0; i < l->count; i++) { if (!IS_STR(l->v[i])) return wv_error("ask needs a list of strings"); ObjString *s = AS_STR(l->v[i]); if (n + s->len + 1 > sizeof b || memchr(s->s, 0, s->len)) { explicit_bzero(b, sizeof b); return V_FALSE; } memcpy(b + n, s->s, s->len); n += s->len; b[n++] = 0; }
   ssize_t r = send(session, b, n, MSG_NOSIGNAL | MSG_DONTWAIT); explicit_bzero(b, sizeof b); return V_BOOL(r == (ssize_t)n);
 }
-FN(m_answer) { char b[64]; if (session < 0) return V_NULL; ssize_t n = recv(session, b, sizeof b - 1, MSG_DONTWAIT); if (n == 0) { close(session); session = -1; } if (n <= 0) return V_NULL; b[n] = 0; return wv_cstr(b); }
+FN(m_answer) { static char b[16001]; if (session < 0) return V_NULL; ssize_t n = recv(session, b, sizeof b - 1, MSG_DONTWAIT); if (n == 0) { close(session); session = -1; } if (n <= 0) return V_NULL; b[n] = 0; Value v = wv_cstr(b); explicit_bzero(b, (size_t)n); return v; }
 FN(m_args) { ObjList *l = wv_list(); for (int i = 2; i < sargc; i++) wv_push_item(l, wv_cstr(sargv[i])); return V_OBJ(l); }
 FN(m_exit) { double c = 0; if (argc && !arg_num(args, 0, &c)) return V_NULL; exit((int)c); }
 FN(m_stop) { INT(0, pid); return V_BOOL(!kill(pid, 0)); }
