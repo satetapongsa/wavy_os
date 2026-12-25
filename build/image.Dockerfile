@@ -13,10 +13,11 @@ RUN apk add --no-cache gcc musl-dev libx11-dev libxtst-dev libxdamage-dev libxfi
 COPY xhost /src/xhost
 RUN mkdir /out && gcc -O2 -Wall -D_GNU_SOURCE -fstack-protector-strong -fPIE -pie -Wl,-z,relro,-z,now -s -o /out/wavy-xhost /src/xhost/xhost.c -lX11 -lXtst -lXdamage -lXfixes
 
-# the pictures are drawn by code during the build, and the program goes into the system too
+# small programs; the pictures are drawn by code during the build, and that program goes into the system too
 FROM tools AS pictures
 COPY tools /src/tools
-RUN mkdir /out && gcc -O3 -march=x86-64-v2 -ffast-math -static -s -I/usr/include/stb -o /out/wavy-wallpaper /src/tools/wallpapers.c -lm -lpthread && sh /src/tools/wallpapers.sh /out/wavy-wallpaper /out/wallpapers
+RUN mkdir /out && gcc -O2 -Wall -static-pie -fPIE -fstack-protector-strong -Wl,-z,relro,-z,now -s -o /out/wavy-hostclip /src/tools/hostclip.c -lpthread
+RUN gcc -O3 -march=x86-64-v2 -ffast-math -static -s -I/usr/include/stb -o /out/wavy-wallpaper /src/tools/wallpapers.c -lm -lpthread && sh /src/tools/wallpapers.sh /out/wavy-wallpaper /out/wallpapers
 
 FROM tools AS check
 COPY --from=runtime /out/wavy /tmp/wavy
@@ -32,6 +33,7 @@ COPY rootfs /src/rootfs
 COPY --from=runtime /out /out
 COPY --from=pictures /out /pictures
 COPY --from=xhost /out/wavy-xhost /out/wavy-xhost
+COPY --from=pictures /out/wavy-hostclip /out/wavy-hostclip
 COPY --from=check /passed /passed
 COPY docs /src/docs
 COPY system /src/system
