@@ -1,0 +1,35 @@
+# Builds the finished Wavy OS files: docker build -f build/image.Dockerfile --output dist .
+FROM alpine:3.25 AS tools
+RUN apk add --no-cache gcc g++ musl-dev linux-headers make pkgconf freetype-dev harfbuzz-dev stb \
+    freetype-static harfbuzz-static graphite2-static glib-static pcre2-static gettext-static libpng-static zlib-static brotli-static bzip2-static \
+    font-inter font-noto-thai font-jetbrains-mono
+
+FROM tools AS runtime
+COPY runtime /src/runtime
+RUN make -s -C /src/runtime -j"$(nproc)" OUT=/tmp/b LDMODE=-static-pie LIBS=-lstdc++ all && mkdir /out && cp /tmp/b/wavy /tmp/b/wavy-session /out/ && strip /out/*
+
+FROM tools AS check
+COPY --from=runtime /out/wavy /tmp/wavy
+COPY system /src/system
+COPY tests /src/tests
+COPY docs /src/docs
+RUN WAVY=/tmp/wavy sh /src/tests/run.sh && touch /passed
+
+FROM tools AS rootfs
+COPY build/rootfs.sh /src/build/rootfs.sh
+COPY rootfs /src/rootfs
+COPY --from=runtime /out /out
+COPY --from=check /passed /passed
+COPY docs /src/docs
+COPY system /src/system
+RUN sh /src/build/rootfs.sh
+
+FROM alpine:3.25 AS image
+RUN apk add --no-cache syslinux mtools dosfstools e2fsprogs sfdisk qemu-img squashfs-tools xorriso grub grub-bios grub-efi busybox-static cpio zstd tar coreutils
+COPY --from=wavy-kernel /bzImage /bzImage
+COPY --from=rootfs /rootfs /rootfs
+COPY build/image.sh build/live-init.sh build/WavyOS.ovf /src/build/
+RUN sh /src/build/image.sh
+
+FROM scratch
+COPY --from=image /dist /
