@@ -72,7 +72,7 @@ static void setupcursor(void) {
 }
 static bool told; // the screen driver cannot learn the size of the VirtualBox window itself; the desktop is told by wavy-hostclip
 static bool opendrm(void) {
-  for (int i = 0; i < 4; i++) { char p[32]; snprintf(p, sizeof p, "/dev/dri/card%d", i); drm = open(p, O_RDWR | O_CLOEXEC); if (drm < 0) continue; if (probe()) { char n[16] = {0}; struct drm_version v = {.name = n, .name_len = sizeof n - 1}; told = !xio(DRM_IOCTL_VERSION, &v) && !strcmp(n, "vboxvideo"); return true; } close(drm); drm = -1; }
+  for (int i = 0; i < 4; i++) { char p[32]; snprintf(p, sizeof p, "/dev/dri/card%d", i); drm = open(p, O_RDWR | O_CLOEXEC); if (drm < 0) continue; if (probe()) { char n[16] = {0}; struct drm_version v = {.name = n, .name_len = sizeof n - 1}; told = !xio(DRM_IOCTL_VERSION, &v) && (!strcmp(n, "vboxvideo") || !strcmp(n, "vmwgfx")); return true; } close(drm); drm = -1; }
   return false;
 }
 

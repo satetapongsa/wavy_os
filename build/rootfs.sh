@@ -54,7 +54,7 @@ echo Asia/Bangkok > $R/etc/timezone
 on() { chroot $R rc-update -q add "$1" "$2"; }
 for s in devfs dmesg mdev hwdrivers; do on $s sysinit; done
 for s in hwclock sysctl hostname bootmisc syslog seedrng localmount root fsck wavy-memory wavy-devices; do on $s boot; done
-for s in networking acpid crond ntpd virtualbox-guest-additions virtualbox-drm-client wavy-grow; do on $s default; done
+for s in networking acpid crond ntpd virtualbox-guest-additions wavy-grow; do on $s default; done
 for s in mount-ro killprocs savecache; do on $s shutdown; done
 sed -i 's/^#\?rc_parallel=.*/rc_parallel="NO"/; s/^#\?rc_logger=.*/rc_logger="NO"/' $R/etc/rc.conf
 sed -i 's/^#\?clock=.*/clock="UTC"/' $R/etc/conf.d/hwclock
