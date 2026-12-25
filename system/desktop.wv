@@ -1,0 +1,1332 @@
+// The Wavy OS desktop: windows, menu bar, dock, search and everything around them.
+use core
+use icons
+use wallpaper
+use ui as uilib
+
+let sys_dir = sys.env("WAVY_SYS") ?? "/system"
+let tr = core.tr
+let back = null, SW = 0, SH = 0
+let wall = null, frosted = null        // wallpaper, and the blurred backdrop used by the launchpad
+let damage = []                        // [x, y, w, h] areas to repaint
+let BAR = 28, TITLE = 40, RAD = 11
+let registry = {}, order = []          // installed apps by id, and their display order
+let wins = []                          // windows, bottom to top
+let next_id = 1
+let mouse = {x: 0, y: 0, down: false, grab: null, hover: null, last: 0, lx: 0, ly: 0, clicks: 0, cursor: ""}
+let toasts = [], anims = [], timers = []
+let menu = null, spot = null, pad = null, expose = null, dialog = null, center = null, switcher = null
+let dock = {items: [], amount: 0, inside: false, x: 0, y: 0, w: 0, h: 0, hover: null, bounce: {}, hide: 0}
+let clock_shown = ""
+
+// ================================================================ damage
+fn dmg(x, y, w, h) {
+  let x0 = max(0, floor(x)), y0 = max(0, floor(y)), x1 = min(SW, ceil(x + w)), y1 = min(SH, ceil(y + h))
+  if x1 <= x0 or y1 <= y0 { return null }
+  for i, d in damage {   // merge when the union wastes little
+    let ux = min(x0, d[0]), uy = min(y0, d[1]), uw = max(x1, d[0] + d[2]) - ux, uh = max(y1, d[1] + d[3]) - uy
+    if uw * uh <= (x1 - x0) * (y1 - y0) + d[2] * d[3] + 4000 { damage.remove_at(i)
+      dmg(ux, uy, uw, uh)
+      return null }
+  }
+  damage.push([x0, y0, x1 - x0, y1 - y0])
+}
+fn dmg_all() { damage = [[0, 0, SW, SH]] }
+fn dmg_win(w) { dmg(w.x - 44, w.y - 34, w.w + 88, w.h + 96) }
+fn meets(a, b) => a[0] < b[0] + b[2] and b[0] < a[0] + a[2] and a[1] < b[1] + b[3] and b[1] < a[1] + a[3]
+fn minus(a, b) {   // parts of a outside b
+  if !meets(a, b) { return [a] }
+  let out = [], y0 = max(a[1], b[1]), y1 = min(a[1] + a[3], b[1] + b[3])
+  if a[1] < y0 { out.push([a[0], a[1], a[2], y0 - a[1]]) }
+  if a[0] < b[0] { out.push([a[0], y0, b[0] - a[0], y1 - y0]) }
+  if a[0] + a[2] > b[0] + b[2] { out.push([b[0] + b[2], y0, a[0] + a[2] - b[0] - b[2], y1 - y0]) }
+  if a[1] + a[3] > y1 { out.push([a[0], y1, a[2], a[1] + a[3] - y1]) }
+  return out
+}
+
+// ================================================================ animation and timers
+fn animate(ms, step, done = null) { anims.push({t0: time.now(), ms, step, done}) }
+fn run_anims(now) {
+  let live = anims
+  anims = []
+  for a in live {
+    let t = min(1, (now - a.t0) / a.ms)
+    a.step(t)
+    if t < 1 { anims.push(a) } else if a.done { a.done() }
+  }
+}
+fn after(ms, f) { timers.push({at: time.now() + ms, f}) }
+
+// ================================================================ windows
+type Window {
+  fn init(app, view_arg) {
+    self.id = next_id
+    next_id += 1
+    self.app = app
+    self.title = app_name(app)
+    self.w = min(app.w ?? 760, SW - 40)
+    self.h = min(app.h ?? 500, SH - BAR - 96)
+    let n = wins.len() % 7
+    self.x = floor(clamp((SW - self.w) / 2 + (n - 2) * 26, 10, max(10, SW - self.w - 10)))
+    self.y = floor(clamp(BAR + (SH - BAR - 90 - self.h) / 2 + (n - 2) * 22, BAR + 8, max(BAR + 8, SH - self.h - 90)))
+    self.surf = gfx.surface(self.w, self.h)
+    self.dirty = true
+    self.min = false
+    self.full = null       // geometry to restore after zooming
+    self.fx = null         // running effect
+    self.dead = false
+    self.next_tick = 0
+    self.ui = uilib.UI(self)
+    self.lights = false    // pointer is over the traffic lights
+    self.view = null
+    self.arg = view_arg
+  }
+  // ---- used by apps
+  fn redraw() { self.dirty = true }
+  fn set_title(t) { if t != self.title { self.title = t
+      self.dirty = true } }
+  fn menu(x, y, items) { open_menu(self.x + x, self.y + y, items) }
+  fn close() { close_window(self, true) }
+  fn notify(title, text) { notify(title, text, self.app.id) }
+  fn ask(title, text, buttons, done, input = null) { open_dialog({title, text, buttons, done, input, app: self.app}) }
+  fn open(id, arg = null) { return launch(id, arg) }
+  fn after(ms, f) { after(ms, fn() { if !self.dead { protect(self, f) } }) }
+  fn top() => TITLE
+}
+fn app_name(app) => tr(app.name, app.name_en ?? app.name)
+fn front() {
+  let i = wins.len() - 1
+  while i >= 0 { if !wins[i].min and !wins[i].dead { return wins[i] }
+    i -= 1 }
+  return null
+}
+// Run app code. A mistake or an endless loop in one app closes that app only.
+fn protect(w, f) {
+  let r = guard(5000, f)
+  if r.ok { return r.value }
+  if w.dead { return null }
+  print("app error [{w.app.id}]: {r.error}\n{r.trace}")
+  close_window(w, false)
+  open_dialog({title: tr("“{app_name(w.app)}” หยุดทำงาน", "“{app_name(w.app)}” stopped working"), text: r.error, buttons: [tr("ปิด", "Close"), tr("เปิดใหม่", "Reopen")], app: w.app, done: fn(i, t) { if i == 1 { launch(w.app.id, null) } }})
+  return null
+}
+fn draw_window(w, ev = null) {
+  if w.dead or !w.view { return null }
+  let u = w.ui, focused = front() == w
+  u.focused = focused
+  u.begin(w.surf, w.w, w.h, ev)
+  if w.app.user { w.surf.fill(0, 0, w.w, w.h, core.c.bg) }
+  protect(w, fn() => w.view.draw(u))
+  if w.dead { return null }
+  u.finish()
+  w.surf.noclip()
+  let g = w.surf, on = focused or w.lights, grey = core.settings.dark ? 0x565a64 : 0xcfd2d8
+  for i, col in [0xff5f57, 0xfebb2e, 0x2ac840] {
+    let cx = 20 + i * 20
+    g.circle(cx, 20, 6.5, on ? gfx.mix(col, 0x000000, 0.14) : gfx.mix(grey, 0x000000, 0.1))
+    g.circle(cx, 20, 5.8, on ? col : grey)
+    if w.lights { g.stroke(["M-2.4 -2.4 L2.4 2.4 M2.4 -2.4 L-2.4 2.4", "M-3 0 L3 0", w.full ? "M-3 0 L3 0 M0 -3 L0 3" : "M-2.6 2.6 L2.6 -2.6 M-0.4 -2.8 L2.8 -2.8 L2.8 0.4 M0.4 2.8 L-2.8 2.8 L-2.8 -0.4"][i], cx, 20, 1, 1.2, 0x99000000) }
+  }
+  w.dirty = u.again
+  if !w.min { dmg(w.x, w.y, w.w, w.h) }
+}
+fn focus(w) {
+  let old = front()
+  if old == w and wins.last() == w { return null }
+  wins.remove(w)
+  wins.push(w)
+  if old { old.dirty = true
+    dmg_win(old) }
+  w.dirty = true
+  dmg_win(w)
+  dmg(0, 0, SW, BAR)
+}
+fn resize_window(w, nw, nh) {
+  if nw == w.w and nh == w.h { return null }
+  dmg_win(w)
+  w.w = nw
+  w.h = nh
+  w.surf.resize(nw, nh)
+  w.dirty = true
+  dmg_win(w)
+}
+fn work_area() => [0, BAR, SW, SH - BAR - (core.settings.dock_size + 24)]
+fn zoom(w) {
+  let from = [w.x, w.y, w.w, w.h], to = null
+  if w.full { to = w.full
+    w.full = null } else { w.full = from
+    let a = work_area()
+    to = [a[0] + 6, a[1] + 6, a[2] - 12, a[3] - 8] }
+  morph(w, from, to)
+}
+fn morph(w, from, to) {   // glide a window to a new place and size
+  dmg_win(w)
+  w.x = to[0]
+  w.y = to[1]
+  resize_window(w, to[2], to[3])
+  draw_window(w)
+  animate(200, fn(t) { let k = core.ease(t), m = fn(i) => from[i] + (to[i] - from[i]) * k
+    let r = [m(0), m(1), m(2), m(3)]
+    if w.fx { let p = w.fx.r
+      dmg(p[0] - 44, p[1] - 34, p[2] + 88, p[3] + 96) }
+    w.fx = t < 1 ? {kind: "rect", r, a: 1} : null
+    dmg(r[0] - 44, r[1] - 34, r[2] + 88, r[3] + 96) })
+}
+fn show_window(w) {
+  animate(190, fn(t) { let k = core.ease(t), s = 0.93 + 0.07 * k
+    w.fx = t < 1 ? {kind: "rect", r: [w.x + w.w * (1 - s) / 2, w.y + w.h * (1 - s) / 2, w.w * s, w.h * s], a: k} : null
+    dmg_win(w) })
+}
+fn close_window(w, polite) {
+  if w.dead { return null }
+  if polite and w.view and w.view.can_close { if protect(w, w.view.can_close) == false { return null } }
+  if polite and w.view and w.view.closing { guard(2000, w.view.closing) }
+  w.dead = true
+  animate(130, fn(t) { let s = 1 - 0.06 * t
+    w.fx = {kind: "rect", r: [w.x + w.w * (1 - s) / 2, w.y + w.h * (1 - s) / 2, w.w * s, w.h * s], a: 1 - t}
+    dmg_win(w) }, fn() { wins.remove(w)
+    let f = front()
+    if f { f.dirty = true }
+    dmg_win(w)
+    dmg(0, 0, SW, BAR)
+    dock_layout() })
+}
+fn dock_center(id) {
+  for it in dock.items { if it.id == id { return [dock.x + it.x + it.s / 2, dock.y + dock.h - 8] } }
+  return [SW / 2, SH - 20]
+}
+fn minimize(w) {
+  let p = dock_center(w.app.id)
+  animate(330, fn(t) { w.fx = {kind: "genie", tx: p[0], ty: p[1], t}
+    dmg(min(w.x, p[0] - 60) - 44, w.y - 34, max(w.x + w.w, p[0] + 60) - min(w.x, p[0] - 60) + 88, SH - w.y + 34) }, fn() { w.fx = null
+    w.min = true
+    let f = front()
+    if f { f.dirty = true }
+    dmg(0, 0, SW, BAR) })
+}
+fn restore(w) {
+  let p = dock_center(w.app.id)
+  w.min = false
+  focus(w)
+  draw_window(w)
+  animate(300, fn(t) { w.fx = t < 1 ? {kind: "genie", tx: p[0], ty: p[1], t: 1 - t} : null
+    dmg(min(w.x, p[0] - 60) - 44, w.y - 34, max(w.x + w.w, p[0] + 60) - min(w.x, p[0] - 60) + 88, SH - w.y + 34) })
+}
+
+// ================================================================ apps
+fn register(path, user) {
+  let r = guard(3000, fn() => eval(fs.read(path) ?? "", path))
+  if !r.ok { print("cannot load {path}: {r.error}")
+    return r.error }
+  let q = guard(500, fn() { let m = r.value, a = m.app
+    m.start
+    if type_of(a) != "map" or type_of(a.name) != "string" { throw "app must be a map with a name" }
+    if !a.id { a.id = core.base_name(path).replace(".wv", "") }
+    if user { a.id = "user." + a.id }
+    a.start = m.start
+    a.path = path
+    a.user = user
+    if type_of(a.icon) == "fn" { icons.custom[a.id] = a.icon }
+    a.icon_name = icons.apps.has(a.id) or icons.custom.has(a.id) ? a.id : "user"
+    icons.cache.remove(a.id)
+    if !order.has(a.id) { order.push(a.id) }
+    registry[a.id] = a })
+  return q.ok ? null : q.error
+}
+let builtin = ["files", "surf", "notes", "studio", "terminal", "calendar", "photos", "paint", "calc", "clock", "game", "monitor", "settings"]
+fn load_apps() {
+  for n in builtin { register("{sys_dir}/apps/{n}.wv", false) }
+  scan_user_apps()
+}
+fn scan_user_apps() {
+  for id in order.copy() { if registry[id].user and !fs.exists(registry[id].path) { order.remove(id)
+      registry.remove(id) } }
+  let dir = core.home + "/Apps"
+  for n in (fs.list(dir) ?? []).sort() { if n.ends(".wv") { register(core.join(dir, n), true) } }
+}
+fn windows_of(id) => wins.filter(fn(w) => w.app.id == id and !w.dead)
+fn launch(id, arg = null) {
+  let app = registry[id]
+  if !app { notify(tr("ไม่พบแอป", "App not found"), id, "settings")
+    return null }
+  let open = windows_of(id)
+  if open.len() > 0 and (app.single or arg == null) {
+    let w = open.last()
+    if w.min { restore(w) } else { focus(w) }
+    if arg != null and w.view.open { protect(w, fn() => w.view.open(arg)) }
+    return w
+  }
+  let t0 = time.now()
+  animate(520, fn(t) { dock.bounce[id] = abs(math.sin(t * math.pi * 2)) * 15 * (1 - t * 0.6)
+    dmg_dock() }, fn() { dock.bounce.remove(id)
+    dmg_dock() })
+  return new_window(app, arg)
+}
+fn new_window(app, arg = null) {
+  let w = Window(app, arg)
+  protect(w, fn() { w.view = app.start(w, arg) })
+  if w.dead { return null }
+  if !w.view { w.dead = true
+    return null }
+  let old = front()
+  wins.push(w)
+  if old { old.dirty = true }
+  draw_window(w)
+  if w.dead { wins.remove(w)
+    return null }
+  show_window(w)
+  dmg(0, 0, SW, BAR)
+  dock_layout()
+  return w
+}
+fn quit_app(id) { for w in windows_of(id) { close_window(w, true) } }
+fn open_path(path) {
+  let st = fs.stat(path)
+  if !st { return notify(tr("เปิดไม่ได้", "Cannot open"), path, "files") }
+  if st.dir { return new_window(registry.files, path) }
+  let e = core.ext(path)
+  if ["png", "jpg", "jpeg", "gif", "bmp"].has(e) { return launch("photos", path) }
+  if ["html", "htm"].has(e) { return launch("surf", "file://" + path) }
+  if e == "wv" and core.dir_name(path) == core.home + "/Apps" { scan_user_apps()
+    for id, a in registry { if a.path == path { return launch(id) } } }
+  if st.size > 2000000 { return notify(tr("ไฟล์ใหญ่เกินไป", "File is too large"), core.base_name(path), "files") }
+  return launch("studio", path)
+}
+
+// ================================================================ notifications and dialogs
+fn notify(title, text, app = "settings") {
+  let t = {title, text, app, x: 0, born: time.now(), gone: false}
+  toasts.push(t)
+  if toasts.len() > 4 { toasts.remove_at(0) }
+  animate(260, fn(k) { t.x = 1 - core.ease(k)
+    dmg_toasts() })
+  after(4600, fn() { hide_toast(t) })
+}
+fn hide_toast(t) { if t.gone { return null }
+  t.gone = true
+  animate(220, fn(k) { t.x = core.smooth(k)
+    dmg_toasts() }, fn() { dmg_toasts()
+    toasts.remove(t) }) }
+fn dmg_toasts() { dmg(SW - 372, BAR + 4, 372, 12 + 82 * max(1, toasts.len())) }
+fn open_dialog(d) {
+  close_popups()
+  d.field = d.input == null ? null : uilib.field_state(d.input)
+  if d.field { d.field.sel = 0 }
+  d.ui = uilib.UI(null)
+  d.ui.focus = d.field
+  d.lines = gfx.wrap(str(d.text ?? ""), 330, 13).slice(0, 9)
+  d.w = 390
+  d.h = 122 + d.lines.len() * 20 + (d.field ? 44 : 0)
+  d.surf = gfx.surface(d.w, d.h)
+  d.a = 0
+  dialog = d
+  animate(170, fn(t) { d.a = core.ease(t)
+    dmg_all() })
+}
+fn dialog_done(i) {
+  let d = dialog
+  dialog = null
+  dmg_all()
+  if d.done { let r = guard(5000, fn() => d.done(i, d.field ? d.field.text : null))
+    if !r.ok { notify(tr("เกิดข้อผิดพลาด", "Something went wrong"), r.error, "settings") } }
+}
+fn draw_dialog(ev = null) {
+  let d = dialog, u = d.ui, g = d.surf, c = core.c
+  if ev { u.mx = ev.x - dialog_pos()[0]
+    u.my = ev.y - dialog_pos()[1] }
+  u.begin(g, d.w, d.h, ev)
+  g.fill(0, 0, d.w, d.h, c.bg)
+  g.image(icons.image(d.app ? d.app.icon_name : "settings"), 20, 20, 48, 48)
+  u.label(82, 32, d.w - 100, d.title, 15, c.text, 600)
+  let y = 58
+  for l in d.lines { u.text(d.lines.len() > 0 ? 82 : 20, y, gfx.fit(l, d.w - 98, 13), 13, c.text2)
+    y += 20 }
+  y = max(y, 74)
+  let pick = null
+  if d.field { if u.field(d.field, 82, y, d.w - 104, 30) == "enter" { pick = d.buttons.len() - 1 }
+    y += 44 }
+  let x = d.w - 20, i = d.buttons.len() - 1
+  while i >= 0 {
+    let bw = max(84, gfx.measure(d.buttons[i], 13, 500) + 34)
+    x -= bw
+    if u.button(x, d.h - 46, bw, 30, d.buttons[i], i == d.buttons.len() - 1 ? (d.danger ? "danger" : "primary") : "plain") { pick = i }
+    x -= 10
+    i -= 1
+  }
+  if ev and ev.type == "key" and !ev.used { if ev.key == "enter" { pick = d.buttons.len() - 1 } else if ev.key == "esc" { pick = 0 } }
+  u.finish()
+  if pick != null { dialog_done(pick) }
+}
+fn dialog_pos() => [floor((SW - dialog.w) / 2), floor((SH - dialog.h) * 0.36)]
+
+// ================================================================ menus
+// items: {label, action, key, off, check, sep}
+fn open_menu(x, y, items, owner = null) {
+  let w = 170
+  for i in items { if !i.sep { w = max(w, gfx.measure(i.label, 13) + (i.key ? gfx.measure(i.key, 12) + 30 : 0) + 56) } }
+  let h = 12
+  for i in items { h += i.sep ? 9 : 25 }
+  if menu { dmg_menu() }
+  menu = {x: floor(clamp(x, 6, SW - w - 6)), y: floor(y + h > SH - 6 ? max(BAR + 2, y - h) : y), w: ceil(w), h, items, hot: -1, owner, fresh: true}
+  dmg_menu()
+}
+fn dmg_menu() { dmg(menu.x - 34, menu.y - 24, menu.w + 68, menu.h + 72) }
+fn close_menu() { if menu { let bar = menu.owner != null
+    dmg_menu()
+    menu = null
+    if bar { dmg(0, 0, SW, BAR) } } }
+fn menu_at(px, py) {
+  let y = menu.y + 6
+  if px < menu.x or px > menu.x + menu.w { return -1 }
+  for n, i in menu.items { let h = i.sep ? 9 : 25
+    if py >= y and py < y + h { return i.sep or i.off ? -1 : n }
+    y += h }
+  return -1
+}
+fn draw_menu(g) {
+  let m = menu, c = core.c, y = m.y + 6
+  g.shadow(m.x, m.y + 6, m.w, m.h, 9, 22, 0.3)
+  g.blur(m.x, m.y, m.w, m.h, 26, 9, c.menu)
+  g.border(m.x, m.y, m.w, m.h, 9, 1, core.settings.dark ? 0x40ffffff : 0x26000000)
+  for n, i in m.items {
+    if i.sep { g.fill(m.x + 12, y + 4, m.w - 24, 1, core.settings.dark ? 0x30ffffff : 0x1c000000)
+      y += 9
+      continue }
+    let hot = n == m.hot
+    if hot { g.rect(m.x + 5, y, m.w - 10, 25, 5, c.accent) }
+    let fg = i.off ? c.text3 : hot ? 0xffffff : i.danger ? c.red : c.text
+    if i.check { icons.glyph(g, "check", m.x + 9, y + 5, 15, fg, 2.4) }
+    g.text(m.x + 28, y + 12.5, i.label, 13, fg)
+    if i.key { g.text(m.x + m.w - 14, y + 12.5, i.key, 12, hot ? 0xffffff : c.text3, 400, 2) }
+    y += 25
+  }
+}
+
+// ================================================================ menu bar
+let bar_items = []     // [x, w, id, items function]
+fn system_menu() => [
+  {label: tr("เกี่ยวกับ Wavy OS", "About Wavy OS"), action: fn() { launch("settings", "about") }}, {sep: true},
+  {label: tr("ตั้งค่า…", "Settings…"), key: "Ctrl ,", action: fn() { launch("settings") }},
+  {label: tr("โหลดแอปของฉันใหม่", "Reload my apps"), action: fn() { scan_user_apps()
+    notify(tr("โหลดแอปแล้ว", "Apps reloaded"), tr("แอปในโฟลเดอร์ Apps พร้อมใช้", "Apps in your Apps folder are ready"), "studio") }}, {sep: true},
+  {label: tr("เริ่มเครื่องใหม่…", "Restart…"), action: fn() { power("reboot") }},
+  {label: tr("ปิดเครื่อง…", "Shut Down…"), action: fn() { power("poweroff") }},
+]
+fn power(what) {
+  let off = what == "poweroff"
+  open_dialog({title: off ? tr("ปิดเครื่องตอนนี้หรือไม่", "Shut down now?") : tr("เริ่มเครื่องใหม่หรือไม่", "Restart now?"), text: tr("งานที่ยังไม่บันทึกจะหายไป", "Unsaved work will be lost."), buttons: [tr("ยกเลิก", "Cancel"), off ? tr("ปิดเครื่อง", "Shut Down") : tr("เริ่มใหม่", "Restart")], done: fn(i, t) {
+    if i == 1 { for w in wins { if !w.dead and w.view and w.view.closing { guard(1500, w.view.closing) } }
+      core.save()
+      fade_out()
+      if !sys.control(what) { notify(tr("สั่งไม่ได้", "Not available"), tr("ระบบไม่ตอบรับคำสั่ง", "The system did not accept the request"), "settings")
+        dmg_all() } } }})
+}
+fn fade_out() { for i in 0..12 { back.noclip()
+    back.fill(0, 0, SW, SH, 0x40000000)
+    screen.present([0, 0, SW, SH])
+    time.sleep(16) } }
+fn app_menus() {
+  let w = front(), out = []
+  if !w { return [{title: "Wavy", items: fn() => [{label: tr("หน้าต่างไฟล์ใหม่", "New Files Window"), action: fn() { new_window(registry.files) }}, {label: tr("แอปทั้งหมด", "All Apps"), action: open_pad}]}] }
+  out.push({title: app_name(w.app), items: fn() => [
+    {label: tr("หน้าต่างใหม่", "New Window"), key: "Ctrl N", off: w.app.single == true, action: fn() { new_window(w.app) }}, {sep: true},
+    {label: tr("ปิดหน้าต่าง", "Close Window"), key: "Ctrl W", action: fn() { close_window(w, true) }},
+    {label: tr("ออกจาก {app_name(w.app)}", "Quit {app_name(w.app)}"), key: "Ctrl Q", action: fn() { quit_app(w.app.id) }}]})
+  if w.view and w.view.menus { let r = guard(500, w.view.menus)
+    if r.ok { for m in r.value { out.push({title: m.title, items: fn() => m.items.map(fn(i) { let j = i.copy()
+          if i.action { j.action = fn() { protect(w, i.action)
+              w.dirty = true } }
+          return j })}) } } }
+  out.push({title: tr("หน้าต่าง", "Window"), items: fn() { let l = [{label: tr("ย่อเก็บ", "Minimize"), key: "Ctrl M", action: fn() { minimize(w) }}, {label: tr("ขยาย / คืนขนาด", "Zoom"), action: fn() { zoom(w) }}, {label: tr("ชิดซ้าย", "Tile Left"), action: fn() { tile(w, 0) }}, {label: tr("ชิดขวา", "Tile Right"), action: fn() { tile(w, 1) }}, {label: tr("แสดงทุกหน้าต่าง", "Show All Windows"), key: "F3", action: open_expose}, {sep: true}]
+      for q in wins { if !q.dead { l.push({label: gfx.fit(q.title, 240, 13), check: q == w, action: fn() { if q.min { restore(q) } else { focus(q) } }}) } }
+      return l }})
+  return out
+}
+fn tile(w, side) { let a = work_area(), half = floor(a[2] / 2)
+  if !w.full { w.full = [w.x, w.y, w.w, w.h] }
+  morph(w, [w.x, w.y, w.w, w.h], [a[0] + side * half + 6, a[1] + 6, half - 12, a[3] - 8]) }
+fn draw_bar(g) {
+  let c = core.c, fg = c.bartext, x = 10
+  g.blur(0, 0, SW, BAR, 30, 0, core.settings.dark ? 0x80181a20 : 0x90f4f6fa)
+  bar_items = []
+  fn slot(px, w, id, items) { bar_items.push([px, w, id, items])
+    if menu and menu.owner == id { g.rect(px, 3, w, BAR - 6, 5, core.settings.dark ? 0x38ffffff : 0x20000000) } }
+  slot(x, 38, "sys", system_menu)
+  icons.logo(g, x + 7, 2, 24, fg)
+  x += 42
+  for i, m in app_menus() { let w = gfx.measure(m.title, 13, i == 0 ? 600 : 400)
+    slot(x, w + 18, "m{i}", m.items)
+    g.text(x + 9, BAR / 2, m.title, 13, fg, i == 0 ? 600 : 400)
+    x += w + 18 }
+  // right side, from the edge inwards
+  let d = core.local_date(), t = "{core.day_name(d.weekday)} {d.day} {core.month_name(d.month).sub(0, core.settings.lang == "th" ? 20 : 3)}  {core.clock_text(d)}", w = gfx.measure(t, 13, 500), r = SW - 10
+  clock_shown = t
+  slot(r - w - 14, w + 14, "clock", null)
+  g.text(r - 7, BAR / 2, t, 13, fg, 500, 2)
+  r -= w + 18
+  for q in [["center", "sliders"], ["search", "search"]] { slot(r - 30, 30, q[0], null)
+    icons.glyph(g, q[1], r - 23.5, 5.5, 17, fg)
+    r -= 32 }
+  let lay = screen.layout() == "th" ? "ไทย" : "EN"
+  slot(r - 36, 36, "layout", null)
+  g.border(r - 33, 6, 30, 16, 4, 1.2, fg)
+  g.text(r - 18, BAR / 2, lay, 10.5, fg, 600, 1)
+}
+fn bar_click(x) {
+  for b in bar_items { if x >= b[0] and x < b[0] + b[1] {
+      if menu and menu.owner == b[2] { close_menu()
+        return null }
+      close_popups()
+      if b[3] { open_menu(b[0], BAR, b[3](), b[2])
+        dmg(0, 0, SW, BAR) }
+      else if b[2] == "search" { open_spot() }
+      else if b[2] == "center" { open_center() }
+      else if b[2] == "clock" { launch("calendar") }
+      else if b[2] == "layout" { toggle_layout() }
+      return null } }
+  close_popups()
+}
+fn toggle_layout() {
+  core.settings.layout = screen.layout(screen.layout() == "th" ? "us" : "th")
+  core.save()
+  dmg(0, 0, SW, BAR)
+  if center { dmg_center() }
+}
+
+// ================================================================ dock
+let pinned = ["files", "launchpad", "surf", "notes", "studio", "terminal", "calendar", "photos", "settings"]
+fn dock_ids() {
+  let l = pinned.copy()
+  for w in wins { if !w.dead and !l.has(w.app.id) { l.push(w.app.id) } }
+  return l
+}
+fn dock_layout() {
+  let base = core.settings.dock_size, gap = 7, old = [dock.x, dock.y, dock.w, dock.h], ids = dock_ids(), items = [], x = 10
+  ids.push("trash")
+  let n = ids.len(), full = n * (base + gap) + 26, start = (SW - full) / 2
+  for i, id in ids {
+    let sep = id == "trash", k = 0
+    if core.settings.magnify and dock.amount > 0 { let cx = start + 10 + i * (base + gap) + base / 2 + (sep ? 12 : 0), d = abs(mouse.x - cx) / (base * 2.3)
+      if d < 1 { k = (math.cos(d * math.pi) + 1) / 2 * dock.amount } }
+    let s = base * (1 + 0.62 * k)
+    if sep { x += 12 }
+    items.push({id, x, s, sep})
+    x += s + gap
+  }
+  dock.items = items
+  dock.w = x + 10 - gap
+  dock.h = base + 18
+  dock.x = floor((SW - dock.w) / 2)
+  dock.y = SH - dock.h - 6
+  if old[0] != dock.x or old[2] != dock.w { dmg(min(old[0], dock.x) - 30, dock.y - base - 34, max(old[2], dock.w) + 60, dock.h + base + 40) }
+}
+fn dmg_dock() { dmg(dock.x - 30, dock.y - core.settings.dock_size - 34, dock.w + 60, dock.h + core.settings.dock_size + 40) }
+fn dock_at(x, y) {
+  if y < dock.y - (dock.amount > 0.1 ? core.settings.dock_size * 0.6 : 0) or x < dock.x or x > dock.x + dock.w { return null }
+  for it in dock.items { if x >= dock.x + it.x - 4 and x < dock.x + it.x + it.s + 4 and y >= dock.y + dock.h - 10 - it.s { return it } }
+  return null
+}
+let trash_has = false
+fn draw_dock(g) {
+  let c = core.c, d = dock
+  g.shadow(d.x, d.y + 5, d.w, d.h, 18, 16, 0.2)
+  g.blur(d.x, d.y, d.w, d.h, 34, 18, core.settings.dark ? 0x70262930 : 0x70f6f8fc)
+  g.border(d.x, d.y, d.w, d.h, 18, 1, core.settings.dark ? 0x38ffffff : 0x80ffffff)
+  for it in d.items {
+    let x = d.x + it.x, y = d.y + d.h - 11 - it.s - (d.bounce[it.id] ?? 0)
+    if it.sep { g.fill(x - 10, d.y + 12, 1, d.h - 24, core.settings.dark ? 0x40ffffff : 0x30000000) }
+    let a = registry[it.id], name = it.id == "trash" ? (trash_has ? "trash_full" : "trash") : it.id == "launchpad" ? "launchpad" : a ? a.icon_name : "user"
+    g.image(icons.image(name), x, y, it.s, it.s)
+    if d.press == it.id { g.path(icons.SQUIRCLE, x + it.s * 0.04, y + it.s * 0.04, it.s / 100 * 0.92, 0x40000000) }
+    if a and windows_of(it.id).len() > 0 { g.circle(x + it.s / 2, d.y + d.h - 5.5, 2, core.settings.dark ? 0xd0ffffff : 0xb0000000) }
+  }
+  if d.hover and !menu { for it in d.items { if it.id == d.hover {
+        let t = dock_label(it.id), w = gfx.measure(t, 12.5, 500) + 22, x = clamp(d.x + it.x + it.s / 2 - w / 2, 6, SW - w - 6), y = d.y + d.h - 11 - it.s - 33
+        g.rect(x, y + 1, w, 25, 7, 0x24000000)
+        g.rect(x, y, w, 25, 7, core.settings.dark ? 0xf033363e : 0xf4fafbfd)
+        g.text(x + w / 2, y + 12.5, t, 12.5, c.text, 500, 1) } } }
+}
+fn dock_label(id) => id == "trash" ? tr("ถังขยะ", "Trash") : id == "launchpad" ? tr("แอปทั้งหมด", "Apps") : registry[id] ? app_name(registry[id]) : id
+fn dock_click(it) {
+  if it.id == "launchpad" { return open_pad() }
+  if it.id == "trash" { return new_window(registry.files, core.home + "/.Trash") }
+  let l = windows_of(it.id), f = front()
+  if l.len() == 1 and f == l[0] { return minimize(f) }
+  return launch(it.id)
+}
+fn dock_menu(it) {
+  let l = []
+  if it.id == "trash" { l = [{label: tr("เปิด", "Open"), action: fn() { dock_click(it) }}, {label: tr("ล้างถังขยะ…", "Empty Trash…"), off: !trash_has, action: empty_trash}] }
+  else if it.id == "launchpad" { l = [{label: tr("เปิด", "Open"), action: open_pad}] }
+  else { for w in windows_of(it.id) { l.push({label: gfx.fit(w.title, 220, 13), check: w == front(), action: fn() { if w.min { restore(w) } else { focus(w) } }}) }
+    if l.len() > 0 { l.push({sep: true}) }
+    l.push({label: tr("หน้าต่างใหม่", "New Window"), off: registry[it.id].single == true and windows_of(it.id).len() > 0, action: fn() { new_window(registry[it.id]) }})
+    if windows_of(it.id).len() > 0 { l.push({label: tr("ออก", "Quit"), action: fn() { quit_app(it.id) }}) } }
+  open_menu(dock.x + it.x, dock.y - 12 - l.len() * 25, l)
+}
+fn check_trash() { let l = fs.list(core.home + "/.Trash") ?? [], v = l.filter(fn(n) => n != ".origins.json").len() > 0
+  if v != trash_has { trash_has = v
+    dmg_dock() } }
+fn empty_trash() {
+  open_dialog({title: tr("ล้างถังขยะหรือไม่", "Empty the Trash?"), text: tr("ไฟล์ในถังขยะจะถูกลบถาวรและกู้คืนไม่ได้", "Items in the Trash will be deleted permanently."), danger: true, app: registry.files, buttons: [tr("ยกเลิก", "Cancel"), tr("ลบถาวร", "Delete")], done: fn(i, t) {
+    if i == 1 { let p = sys.spawn(["rm", "-rf", "--", core.home + "/.Trash"])
+      while !p.done() { time.sleep(5) }
+      fs.mkdir(core.home + "/.Trash")
+      check_trash()
+      for w in windows_of("files") { protect(w, w.view.reload) } } }})
+}
+
+// ================================================================ search (Alt+Space)
+fn open_spot() {
+  close_popups()
+  spot = {field: uilib.field_state(), ui: uilib.UI(null), hits: [], at: 0, h: 58}
+  spot.ui.focus = spot.field
+  dmg_spot()
+}
+fn spot_box() => [floor((SW - 620) / 2), floor(SH * 0.2), 620, spot.h]
+fn dmg_spot() { let b = spot_box()
+  dmg(b[0] - 50, b[1] - 40, b[2] + 100, 58 + 8 * 46 + 110) }
+fn spot_search() {
+  let q = spot.field.text.trim(), low = q.lower(), hits = []
+  if q != "" {
+    let sum = true
+    for ch in q { if !"0123456789.+-*/%() ".has(ch) { sum = false } }
+    if sum and q.len() < 80 { let r = guard(100, fn() => eval("let r = (" + q + ")", "calc").r)
+      if r.ok and type_of(r.value) == "number" and str(r.value) != q { hits.push({icon: "calc", title: "= {r.value}", sub: tr("กด Enter เพื่อคัดลอก", "Press Enter to copy"), run: fn() { core.clipboard.text = str(r.value) }}) } }
+    for id in order { let a = registry[id]
+      if a.name.lower().has(low) or (a.name_en ?? "").lower().has(low) or id.has(low) { hits.push({icon: a.icon_name, title: app_name(a), sub: tr("แอป", "App"), run: fn() { launch(id) }}) } }
+    if q.len() > 1 { let left = 400
+      fn walk(dir, depth) { for n in fs.list(dir) ?? [] { left -= 1
+          if left < 0 or hits.len() > 7 { return null }
+          if n.starts(".") { continue }
+          let p = core.join(dir, n)
+          if n.lower().has(low) { hits.push({file: p, title: n, sub: dir.replace(core.home, "~"), run: fn() { open_path(p) }}) }
+          if depth < 4 and (fs.stat(p) ?? {}).dir { walk(p, depth + 1) } } }
+      walk(core.home, 0) }
+    if hits.len() < 8 { hits.push({icon: "surf", title: tr("ค้นเว็บ “{q}”", "Search the web for “{q}”"), sub: tr("เปิดในแอปเว็บ", "Opens in Surf"), run: fn() { launch("surf", q) }}) }
+  }
+  spot.hits = hits.slice(0, 8)
+  spot.at = 0
+  spot.h = 58 + (hits.len() > 0 ? min(8, hits.len()) * 46 + 12 : 0)
+  dmg_spot()
+}
+fn draw_spot(g) {
+  let b = spot_box(), c = core.c
+  g.shadow(b[0], b[1] + 10, b[2], b[3], 16, 38, 0.42)
+  g.blur(b[0], b[1], b[2], b[3], 40, 16, c.menu)
+  g.border(b[0], b[1], b[2], b[3], 16, 1, core.settings.dark ? 0x40ffffff : 0x30000000)
+  icons.glyph(g, "search", b[0] + 17, b[1] + 17, 24, c.text2)
+  let u = spot.ui, keep = u.mx
+  g.clip(b[0], b[1], b[2], b[3])
+  u.g = g
+  u.field(spot.field, b[0] + 44, b[1] + 9, b[2] - 60, 40, tr("ค้นหาแอป ไฟล์ หรือคิดเลข", "Search apps, files, or calculate"), {plain: true, size: 21, keep: true})
+  g.unclip()
+  if spot.hits.len() > 0 { g.fill(b[0], b[1] + 57, b[2], 1, core.settings.dark ? 0x28ffffff : 0x18000000) }
+  for i, h in spot.hits {
+    let y = b[1] + 64 + i * 46, on = i == spot.at
+    if on { g.rect(b[0] + 8, y, b[2] - 16, 44, 9, c.accent) }
+    if h.file { file_icon(g, h.file, b[0] + 18, y + 5, 34) } else { g.image(icons.image(h.icon), b[0] + 18, y + 5, 34, 34) }
+    g.text(b[0] + 64, y + 14, gfx.fit(h.title, b[2] - 90, 14, 500), 14, on ? 0xffffff : c.text, 500)
+    g.text(b[0] + 64, y + 32, gfx.fit(h.sub, b[2] - 90, 11.5), 11.5, on ? 0xd8ffffff : c.text2)
+  }
+}
+fn file_icon(g, p, x, y, s) { let st = fs.stat(p)
+  if st and st.dir { icons.folder(g, x, y, s) } else { icons.file(g, x, y, s, core.ext(p)) } }
+fn spot_key(e) {
+  if e.key == "esc" { return close_popups() }
+  if e.key == "down" or e.key == "up" { spot.at = clamp(spot.at + (e.key == "down" ? 1 : -1), 0, max(0, spot.hits.len() - 1)) }
+  else if e.key == "enter" { let h = spot.hits.len() > 0 ? spot.hits[spot.at] : null
+    close_popups()
+    if h { h.run() }
+    return null }
+  else { let u = spot.ui
+    u.begin(gfx.surface(1, 1), 1, 1, e)
+    u.field(spot.field, 0, 0, 560, 40, "", {plain: true, size: 21, keep: true})
+    u.finish()
+    spot_search() }
+  dmg_spot()
+}
+
+// ================================================================ launchpad
+fn open_pad() {
+  close_popups()
+  scan_user_apps()
+  frosted = gfx.surface(SW, SH)
+  frosted.image(wall, 0, 0)
+  frosted.blur(0, 0, SW, SH, 60, 0, 0x50101218)
+  pad = {field: uilib.field_state(), a: 0, hot: null, closing: false}
+  animate(200, fn(t) { if pad { pad.a = core.ease(t)
+      dmg_all() } })
+}
+fn close_pad(run = null) {
+  if !pad or pad.closing { return null }
+  pad.closing = true
+  animate(150, fn(t) { if pad { pad.a = 1 - core.smooth(t)
+      dmg_all() } }, fn() { pad = null
+    frosted = null
+    dmg_all()
+    if run { run() } })
+}
+fn pad_items() { let q = pad.field.text.trim().lower()
+  return order.filter(fn(id) => q == "" or app_name(registry[id]).lower().has(q) or (registry[id].name_en ?? "").lower().has(q)) }
+fn pad_grid() { let cols = 7, cw = min(150, floor((SW - 80) / cols))
+  return {cols, cw, ch: 138, x: floor((SW - cols * cw) / 2), y: 150} }
+fn pad_at(x, y) { let q = pad_grid(), cx = floor((x - q.x) / q.cw), cy = floor((y - q.y) / q.ch), l = pad_items(), i = cy * q.cols + cx
+  return cx >= 0 and cx < q.cols and cy >= 0 and i < l.len() ? l[i] : null }
+fn draw_pad(g) {
+  g.image(frosted, 0, 0, SW, SH, pad.a)
+  let q = pad_grid(), l = pad_items(), k = 1.12 - 0.12 * pad.a, col = gfx.alpha(0xffffff, max(0.01, pad.a))
+  let bx = SW / 2 - 130
+  g.rect(bx, 74, 260, 34, 10, gfx.alpha(0xffffff, max(0.01, 0.18 * pad.a)))
+  icons.glyph(g, "search", bx + 9, 82, 18, col)
+  g.text(bx + 34, 91, pad.field.text == "" ? tr("ค้นหาแอป", "Search apps") : pad.field.text, 14, pad.field.text == "" ? gfx.alpha(0xffffff, max(0.01, 0.6 * pad.a)) : col)
+  for i, id in l {
+    let cx = q.x + (i % q.cols) * q.cw + q.cw / 2, cy = q.y + floor(i / q.cols) * q.ch + 46, s = 84 * k
+    cx = SW / 2 + (cx - SW / 2) * k
+    cy = SH / 2 + (cy - SH / 2) * k
+    if pad.hot == id { s *= 1.06 }
+    g.image(icons.image(registry[id].icon_name), cx - s / 2, cy - s / 2, s, s, pad.a)
+    g.text(cx, cy + 58, gfx.fit(app_name(registry[id]), q.cw - 12, 13.5, 500), 13.5, col, 500, 1)
+  }
+}
+fn pad_key(e) {
+  let f = pad.field
+  if e.key == "esc" { return close_pad() }
+  if e.key == "enter" { let l = pad_items()
+    if l.len() > 0 { close_pad(fn() { launch(l[0]) }) }
+    return null }
+  if e.key == "backspace" { f.text = f.text.sub(0, max(0, f.text.len() - 1)) } else if e.text != "" and !e.ctrl { f.text += e.text }
+  dmg_all()
+}
+
+// ================================================================ all windows (F3)
+fn open_expose() {
+  close_popups()
+  let l = wins.filter(fn(w) => !w.min and !w.dead), n = l.len()
+  if n == 0 { return null }
+  let cols = ceil(math.sqrt(n)), rows = ceil(n / cols), cw = (SW - 80) / cols, ch = (SH - BAR - 150) / rows, spots = []
+  for i, w in l { let k = min(1, (cw - 40) / w.w, (ch - 50) / w.h), last = floor(i / cols) == rows - 1, inrow = last ? n - (rows - 1) * cols : cols
+    let cx = (SW - inrow * cw) / 2 + (i % cols + 0.5) * cw, cy = BAR + 30 + (floor(i / cols) + 0.5) * ch
+    spots.push({w, r: [cx - w.w * k / 2, cy - w.h * k / 2, w.w * k, w.h * k]}) }
+  expose = {spots, t: 0, hot: null}
+  animate(240, fn(t) { if expose { expose.t = core.ease(t)
+      dmg_all() } })
+}
+fn close_expose(w = null) {
+  let e = expose
+  if !e or e.closing { return null }
+  e.closing = true
+  if w { focus(w) }
+  animate(200, fn(t) { e.t = 1 - core.ease(t)
+    dmg_all() }, fn() { expose = null
+    dmg_all() })
+}
+fn expose_rect(s) { let t = expose.t, w = s.w
+  return [w.x + (s.r[0] - w.x) * t, w.y + (s.r[1] - w.y) * t, w.w + (s.r[2] - w.w) * t, w.h + (s.r[3] - w.h) * t] }
+fn draw_expose(g) {
+  g.fill(0, 0, SW, SH, gfx.alpha(0x000000, max(0.01, 0.35 * expose.t)))
+  for s in expose.spots { let r = expose_rect(s)
+    g.shadow(r[0], r[1] + 8, r[2], r[3], 8, 24, 0.35)
+    if expose.hot == s.w { g.rect(r[0] - 5, r[1] - 5, r[2] + 10, r[3] + 10, 13, core.c.accent) }
+    g.image(s.w.surf, r[0], r[1], r[2], r[3], 1, 9)
+    if expose.hot == s.w and expose.t == 1 { let t = gfx.fit(s.w.title, 280, 13, 500), tw = gfx.measure(t, 13, 500) + 24
+      g.rect(r[0] + r[2] / 2 - tw / 2, r[1] + r[3] / 2 - 14, tw, 28, 8, 0xd0202126)
+      g.text(r[0] + r[2] / 2, r[1] + r[3] / 2, t, 13, 0xffffff, 500, 1) } }
+}
+fn expose_at(x, y) { for s in expose.spots { let r = expose_rect(s)
+    if x >= r[0] and y >= r[1] and x < r[0] + r[2] and y < r[1] + r[3] { return s.w } }
+  return null }
+
+// ================================================================ control centre
+fn open_center() { close_popups()
+  center = {ui: uilib.UI(null), x: SW - 330, y: BAR + 8, w: 318, h: 306}
+  center.surf = gfx.surface(center.w, center.h)
+  draw_center()
+  dmg_center() }
+fn dmg_center() { dmg(center.x - 40, center.y - 30, center.w + 60, center.h + 90) }
+let net = {up: false, ip: ""}
+fn read_net() { let t = json.parse(fs.read("/run/wavy-net.json") ?? "") ?? {}, was = net.up
+  net.up = t.up == true
+  net.ip = str(t.ip ?? "")
+  if was != net.up and center { draw_center()
+    dmg_center() } }
+fn draw_center(ev = null) {
+  let m = center, u = m.ui, g = m.surf, c = core.c, dark = core.settings.dark
+  if ev { u.mx = ev.x - m.x
+    u.my = ev.y - m.y }
+  u.begin(g, m.w, m.h, ev)
+  g.clear()
+  let box = dark ? 0x34ffffff : 0xa0ffffff
+  fn chip(x, y, w, glyph, title, sub, on) {
+    let used = u.hit(x, y, w, 60)
+    g.rect(x, y, w, 60, 13, u.hov ? (dark ? 0x4cffffff : 0xd0ffffff) : box)
+    g.circle(x + 27, y + 30, 16, on ? c.accent : (dark ? 0x50ffffff : 0x24000000))
+    icons.glyph(g, glyph, x + 17.5, y + 20.5, 19, on ? 0xffffff : c.text)
+    g.text(x + 51, y + 22, gfx.fit(title, w - 58, 12.5, 600), 12.5, c.text, 600)
+    g.text(x + 51, y + 40, gfx.fit(sub, w - 58, 11), 11, c.text2)
+    return used
+  }
+  let p = 12, w2 = 141
+  if chip(p, p, w2, "net", tr("เครือข่าย", "Network"), net.up ? net.ip : tr("ไม่ได้เชื่อมต่อ", "Not connected"), net.up) { after(1, fn() { close_popups()
+      launch("settings", "network") }) }
+  if chip(p + w2 + 12, p, w2, dark ? "moon" : "sun", tr("โหมดมืด", "Dark Mode"), dark ? tr("เปิด", "On") : tr("ปิด", "Off"), dark) { after(1, fn() { core.settings.dark = !core.settings.dark
+      apply() }) }
+  if chip(p, p + 72, w2, "keyboard", tr("แป้นพิมพ์", "Keyboard"), screen.layout() == "th" ? "ไทย เกษมณี" : "English (US)", true) { after(1, toggle_layout) }
+  if chip(p + w2 + 12, p + 72, w2, "apps", tr("หน้าต่าง", "Windows"), tr("แสดงทั้งหมด", "Show all"), false) { after(1, open_expose) }
+  g.rect(p, p + 144, m.w - 24, 76, 13, box)
+  g.text(p + 14, p + 162, tr("ขนาด Dock", "Dock Size"), 12.5, c.text, 600)
+  let v = (core.settings.dock_size - 36) / 44, nv = u.slider(p + 18, p + 180, m.w - 60, v, "dock")
+  if nv != v { core.settings.dock_size = round(36 + nv * 44)
+    dmg_dock()
+    dock_layout()
+    dmg_dock() }
+  if ev and ev.type == "up" { core.save() }
+  let half = 0
+  for i, a in core.accents { let x = p + 24 + i * 35
+    if u.hit(x - 14, p + 238, 28, 28) { after(1, fn() { core.settings.accent = i
+        apply() }) }
+    g.circle(x, p + 252, 11, a)
+    if core.settings.accent == i { g.circle(x, p + 252, 4, 0xffffff) } }
+  u.finish()
+}
+fn draw_center_panel(g) { let m = center
+  g.shadow(m.x, m.y + 8, m.w, m.h, 20, 30, 0.34)
+  g.blur(m.x, m.y, m.w, m.h, 40, 20, core.c.glass)
+  g.border(m.x, m.y, m.w, m.h, 20, 1, core.settings.dark ? 0x40ffffff : 0x60ffffff)
+  g.image(m.surf, m.x, m.y) }
+// settings changed: recolour everything
+fn apply() { core.recolor()
+  core.save()
+  screen.layout(core.settings.layout)
+  wall = wallpaper.make(SW, SH)
+  icons.cache.remove("calendar")
+  for w in wins { w.dirty = true }
+  dock_layout()
+  if center { draw_center() }
+  dmg_all() }
+
+// ================================================================ app switcher (Alt+Tab)
+fn switch_step(back_step) {
+  if !switcher { let seen = [], i = wins.len() - 1
+    while i >= 0 { let w = wins[i]
+      if !w.dead and seen.find(fn(q) => q.app.id == w.app.id) == null { seen.push(w) }
+      i -= 1 }
+    if seen.len() == 0 { return null }
+    switcher = {list: seen, at: 0} }
+  let n = switcher.list.len()
+  switcher.at = (switcher.at + (back_step ? n - 1 : 1)) % n
+  dmg_switch()
+}
+fn switch_box() { let w = switcher.list.len() * 100 + 24
+  return [floor((SW - w) / 2), floor(SH / 2 - 76), w, 140] }
+fn dmg_switch() { let b = switch_box()
+  dmg(b[0] - 40, b[1] - 30, b[2] + 80, b[3] + 80) }
+fn switch_done() { let w = switcher.list[switcher.at]
+  dmg_switch()
+  switcher = null
+  if w.min { restore(w) } else { focus(w) } }
+fn draw_switch(g) { let b = switch_box(), c = core.c
+  g.shadow(b[0], b[1] + 8, b[2], b[3], 20, 30, 0.35)
+  g.blur(b[0], b[1], b[2], b[3], 40, 20, c.glass)
+  for i, w in switcher.list { let x = b[0] + 12 + i * 100
+    if i == switcher.at { g.rect(x + 4, b[1] + 12, 92, 92, 16, core.settings.dark ? 0x40ffffff : 0x26000000)
+      g.text(b[0] + clamp(x + 50 - b[0], 60, max(60, b[2] - 60)), b[1] + 121, app_name(w.app), 13, c.text, 500, 1) }
+    g.image(icons.image(w.app.icon_name), x + 10, b[1] + 18, 80, 80) } }
+
+fn close_popups() {
+  close_menu()
+  if spot { dmg_spot()
+    spot = null }
+  if center { dmg_center()
+    center = null }
+}
+
+// ================================================================ desktop icons
+let desk = {items: [], sel: null}
+fn desk_scan() {
+  let dir = core.home + "/Desktop", l = (fs.list(dir) ?? []).filter(fn(n) => !n.starts(".")).sort(), key = l.join("/")
+  if key == desk.key { return null }
+  desk.key = key
+  desk.items = l.slice(0, 40).map(fn(n) => core.join(dir, n))
+  dmg(SW - 420, BAR, 420, SH - BAR)
+}
+fn desk_rect(i) { let rows = max(1, floor((SH - BAR - 120) / 104))
+  return [SW - 108 - floor(i / rows) * 104, BAR + 16 + (i % rows) * 104, 96, 100] }
+fn draw_desk(g, r) {
+  for i, p in desk.items { let q = desk_rect(i)
+    if !meets(q, r) { continue }
+    if desk.sel == p { g.rect(q[0] + 16, q[1], 64, 64, 9, 0x40000000) }
+    file_icon(g, p, q[0] + 20, q[1] + 4, 56)
+    let t = gfx.fit(core.base_name(p), 90, 12, 500), tw = gfx.measure(t, 12, 500)
+    if desk.sel == p { g.rect(q[0] + 48 - tw / 2 - 5, q[1] + 68, tw + 10, 18, 5, core.c.accent) }
+    g.text(q[0] + 48, q[1] + 78, t, 12, 0x90000000, 500, 1)
+    g.text(q[0] + 48, q[1] + 77, t, 12, 0xffffff, 500, 1) }
+}
+fn desk_at(x, y) { for i, p in desk.items { let q = desk_rect(i)
+    if x >= q[0] + 10 and x < q[0] + 86 and y >= q[1] and y < q[1] + 90 { return p } }
+  return null }
+fn desk_menu(x, y) {
+  let p = desk_at(x, y)
+  desk.sel = p
+  dmg(SW - 420, BAR, 420, SH - BAR)
+  if p { return open_menu(x, y, [{label: tr("เปิด", "Open"), action: fn() { open_path(p) }}, {label: tr("ย้ายไปถังขยะ", "Move to Trash"), action: fn() { move_to_trash([p]) }}]) }
+  open_menu(x, y, [{label: tr("โฟลเดอร์ใหม่", "New Folder"), action: fn() { fs.mkdir(core.join(core.home + "/Desktop", core.free_name(core.home + "/Desktop", tr("โฟลเดอร์ใหม่", "New Folder"))))
+      desk_scan() }}, {label: tr("เปิดเทอร์มินัล", "Open Terminal"), action: fn() { new_window(registry.terminal) }}, {sep: true}, {label: tr("เปลี่ยนภาพพื้นหลัง…", "Change Wallpaper…"), action: fn() { launch("settings", "wallpaper") }}])
+}
+// Trash keeps where each item came from so it can be put back
+fn move_to_trash(paths) {
+  let bin = core.home + "/.Trash", log = json.parse(fs.read(bin + "/.origins.json") ?? "") ?? {}, ok = true
+  if !fs.exists(bin) { fs.mkdir(bin) }
+  for p in paths { let n = core.free_name(bin, core.base_name(p))
+    if fs.rename(p, core.join(bin, n)) { log[n] = p } else { ok = false
+      notify(tr("ย้ายไม่ได้", "Could not move"), "{core.base_name(p)}: {fs.error()}", "files") } }
+  fs.write(bin + "/.origins.json", json.str(log))
+  check_trash()
+  desk_scan()
+  return ok
+}
+
+// ================================================================ painting
+fn draw_toasts(g) {
+  let c = core.c
+  for i, t in toasts { let x = SW - 352 + t.x * 372, y = BAR + 12 + i * 82
+    g.shadow(floor(x), y + 5, 340, 70, 15, 18, 0.25)
+    g.blur(floor(x), y, 340, 70, 34, 15, c.glass)
+    g.border(floor(x), y, 340, 70, 15, 1, core.settings.dark ? 0x38ffffff : 0x50ffffff)
+    let a = registry[t.app]
+    g.image(icons.image(a ? a.icon_name : "settings"), floor(x) + 14, y + 14, 42, 42)
+    g.text(floor(x) + 68, y + 24, gfx.fit(t.title, 258, 13.5, 600), 13.5, c.text, 600)
+    g.text(floor(x) + 68, y + 46, gfx.fit(str(t.text), 258, 12.5), 12.5, c.text2) }
+}
+fn draw_one(g, w, top) {
+  let fx = w.fx, a = 1, r = [w.x, w.y, w.w, w.h]
+  if fx and fx.kind == "genie" { g.genie(w.surf, w.x, w.y, w.w, w.h, fx.tx, fx.ty, 46, fx.t)
+    return null }
+  if fx { r = fx.r
+    a = fx.a }
+  let X = floor(r[0]), Y = floor(r[1]), WW = floor(r[2]), HH = floor(r[3])
+  g.shadow(X, Y + (top ? 13 : 6), WW, HH, RAD, top ? 32 : 18, (top ? 0.42 : 0.26) * a, 1)
+  if fx { g.image(w.surf, r[0], r[1], r[2], r[3], a, RAD) } else { g.image(w.surf, w.x, w.y, w.w, w.h, 1, RAD) }
+  g.border(X - 0.5, Y - 0.5, WW + 1, HH + 1, RAD + 0.5, 1, gfx.alpha(0x000000, max(0.01, 0.24 * a)))
+  if core.settings.dark { g.border(X, Y, WW, HH, RAD, 1, gfx.alpha(0xffffff, max(0.01, 0.13 * a))) }
+}
+fn paint(r) {
+  let g = back
+  g.noclip()
+  g.clip(r[0], r[1], r[2], r[3])
+  if pad and pad.a >= 1 { draw_pad(g)
+    draw_toasts(g)
+    return null }
+  let top = front(), from = 0, i = wins.len() - 1
+  if !expose { while i >= 0 {   // skip everything hidden behind an opaque window
+      let w = wins[i]
+      if !w.min and !w.fx and !w.dead and r[0] >= w.x and r[0] + r[2] <= w.x + w.w and r[1] >= w.y and r[1] + r[3] <= w.y + w.h and ((r[1] >= w.y + RAD and r[1] + r[3] <= w.y + w.h - RAD) or (r[0] >= w.x + RAD and r[0] + r[2] <= w.x + w.w - RAD)) { from = i
+        break }
+      i -= 1 } }
+  if i < 0 or expose { g.image(wall, 0, 0)
+    draw_desk(g, r) }
+  if expose { draw_expose(g) }
+  else { for n, w in wins { if n >= from and !w.min { if w.fx or meets(r, [w.x - 44, w.y - 34, w.w + 88, w.h + 96]) { draw_one(g, w, w == top) } } } }
+  if meets(r, [dock.x - 30, dock.y - 90, dock.w + 60, dock.h + 100]) { draw_dock(g) }
+  if r[1] < BAR { draw_bar(g) }
+  if center { draw_center_panel(g) }
+  if spot { draw_spot(g) }
+  if pad { draw_pad(g) }
+  if switcher { draw_switch(g) }
+  draw_toasts(g)
+  if menu { draw_menu(g) }
+  if dialog { let p = dialog_pos(), a = dialog.a, s = 0.95 + 0.05 * a
+    g.fill(0, 0, SW, SH, gfx.alpha(0x000000, max(0.01, 0.26 * a)))
+    let w = dialog.w * s, h = dialog.h * s, x = p[0] + (dialog.w - w) / 2, y = p[1] + (dialog.h - h) / 2
+    g.shadow(floor(x), floor(y) + 12, floor(w), floor(h), 13, 36, 0.45 * a)
+    g.image(dialog.surf, x, y, w, h, a, 13)
+    g.border(x, y, w, h, 13, 1, core.settings.dark ? 0x40ffffff : 0x20000000) }
+}
+// Glass panels blur what is under them, so each must be repainted as one piece.
+fn glass() {
+  let l = [[0, 0, SW, BAR], [dock.x, dock.y, dock.w, dock.h]]
+  if menu { l.push([menu.x, menu.y, menu.w, menu.h]) }
+  if spot { l.push(spot_box()) }
+  if center { l.push([center.x, center.y, center.w, center.h]) }
+  if switcher { l.push(switch_box()) }
+  for i, t in toasts { l.push([floor(SW - 352 + t.x * 372), BAR + 12 + i * 82, 340, 70]) }
+  return l
+}
+fn compose() {
+  let l = damage, out = []
+  damage = []
+  if !(l.len() == 1 and l[0][2] == SW and l[0][3] == SH) {
+    let again = true, todo = glass()
+    while again { again = false
+      for q in todo.copy() { let hit = false
+        for d in l { if meets(d, q) { hit = true
+            break } }
+        if hit { todo.remove(q)
+          for o in todo.copy() { if meets(o, q) { todo.remove(o)   // overlapping panels are repainted together
+              let x = min(q[0], o[0]), y = min(q[1], o[1])
+              q = [x, y, max(q[0] + q[2], o[0] + o[2]) - x, max(q[1] + q[3], o[1] + o[3]) - y] } }
+          let rest = []
+          for d in l { rest.extend(minus(d, q)) }
+          rest.push(q)
+          l = rest
+          again = true } } }
+  }
+  for r in l { let x0 = max(0, r[0]), y0 = max(0, r[1]), w = min(SW, r[0] + r[2]) - x0, h = min(SH, r[1] + r[3]) - y0
+    if w > 0 and h > 0 { paint([x0, y0, w, h])
+      out.extend([x0, y0, w, h]) } }
+  back.noclip()
+  screen.present(out)
+}
+
+// ================================================================ input
+fn win_at(x, y) {
+  let i = wins.len() - 1
+  while i >= 0 { let w = wins[i]
+    if !w.min and !w.dead and x >= w.x - 5 and y >= w.y and x < w.x + w.w + 5 and y < w.y + w.h + 5 { return w }
+    i -= 1 }
+  return null
+}
+fn edge(w, x, y) {   // which borders the pointer is on
+  if w.app.fixed { return "" }
+  let e = ""
+  if x < w.x + 4 { e += "l" } else if x >= w.x + w.w - 4 { e += "r" }
+  if y >= w.y + w.h - 4 { e += "b" }
+  if e == "r" and y >= w.y + w.h - 14 { e = "rb" } else if e == "b" and x >= w.x + w.w - 14 { e = "rb" }
+  return e
+}
+fn send(w, e) {   // deliver an event to a window
+  let u = w.ui
+  u.mx = e.x - w.x
+  u.my = e.y - w.y
+  u.clicks = mouse.clicks
+  e.used = false
+  draw_window(w, e)
+  if !w.dead and (e.type == "down" or e.type == "up" or e.type == "key") { w.dirty = true }
+}
+fn set_cursor(n) { if n != mouse.cursor { mouse.cursor = n
+    screen.cursor(n) } }
+fn on_move(e) {
+  mouse.x = e.x
+  mouse.y = e.y
+  let g = mouse.grab
+  if g {
+    let w = g.w
+    if g.kind == "move" {
+      if w.full and (abs(e.x - g.sx) > 6 or abs(e.y - g.sy) > 6) { let r = w.full   // dragging a zoomed window restores its size
+        w.full = null
+        g.dx = floor(r[2] * clamp((e.x - w.x) / w.w, 0.1, 0.9))
+        resize_window(w, r[2], r[3]) }
+      if !w.full { dmg_win(w)
+        w.x = e.x - g.dx
+        w.y = max(BAR, min(SH - 60, e.y - g.dy))
+        dmg_win(w)
+        g.snap = e.x <= 1 ? 0 : e.x >= SW - 2 ? 1 : null }
+    } else if g.kind == "size" {
+      let mw = w.app.min_w ?? 360, mh = w.app.min_h ?? 240, r = g.r
+      if g.e.has("l") { let nw = max(mw, r[2] + g.sx - e.x)
+        dmg_win(w)
+        w.x = r[0] + r[2] - nw
+        g.want = [nw, g.want[1]] }
+      if g.e.has("r") { g.want[0] = max(mw, r[2] + e.x - g.sx) }
+      if g.e.has("b") { g.want[1] = max(mh, min(SH - w.y - 4, r[3] + e.y - g.sy)) }
+      w.full = null
+      resize_window(w, floor(g.want[0]), floor(g.want[1]))
+    } else if g.kind == "app" { send(w, e) }
+    else if g.kind == "center" { draw_center(e)
+      dmg_center() }
+    return null
+  }
+  if dialog { draw_dialog(e)
+    if dialog { let p = dialog_pos()
+      dmg(p[0], p[1], dialog.w, dialog.h) }
+    return set_cursor("arrow") }
+  if menu { let h = menu_at(e.x, e.y)
+    if h != menu.hot { menu.hot = h
+      dmg(menu.x, menu.y, menu.w, menu.h) }
+    if menu.owner and e.y < BAR { for b in bar_items { if b[3] and e.x >= b[0] and e.x < b[0] + b[1] and b[2] != menu.owner { bar_click(e.x)
+            break } } }
+    return set_cursor("arrow") }
+  if pad { let h = pad_at(e.x, e.y)
+    if h != pad.hot { pad.hot = h
+      dmg_all() }
+    return set_cursor("arrow") }
+  if expose { let h = expose_at(e.x, e.y)
+    if h != expose.hot { expose.hot = h
+      dmg_all() }
+    return set_cursor("arrow") }
+  if center { draw_center(e)
+    dmg_center() }
+  if spot { let b = spot_box(), i = floor((e.y - b[1] - 64) / 46)
+    if e.x > b[0] and e.x < b[0] + b[2] and i >= 0 and i < spot.hits.len() and i != spot.at { spot.at = i
+      dmg_spot() } }
+  // dock
+  let near = e.y >= dock.y - (dock.amount > 0.1 ? 36 : 0) and e.x >= dock.x - 6 and e.x <= dock.x + dock.w + 6
+  if near != dock.inside { dock.inside = near
+    let a0 = dock.amount, a1 = near ? 1 : 0
+    animate(140, fn(t) { if dock.inside == near { dock.amount = a0 + (a1 - a0) * core.smooth(t)
+        dock_layout()
+        dmg_dock() } }) }
+  if near { dock_layout()
+    dmg_dock() }
+  let it = near ? dock_at(e.x, e.y) : null, id = it ? it.id : null
+  if id != dock.hover { dock.hover = id
+    dmg_dock() }
+  // windows
+  let w = near or e.y < BAR ? null : win_at(e.x, e.y)
+  if mouse.hover and mouse.hover != w { let o = mouse.hover
+    mouse.hover = null
+    if !o.dead { o.ui.mx = -1
+      o.ui.my = -1
+      o.lights = false
+      o.dirty = true } }
+  if !w { return set_cursor("arrow") }
+  mouse.hover = w
+  let ed = edge(w, e.x, e.y)
+  if ed != "" { return set_cursor(ed == "l" or ed == "r" ? "hresize" : "resize") }
+  let lx = e.x - w.x, ly = e.y - w.y, lights = lx >= 10 and lx < 72 and ly >= 10 and ly < 30
+  if lights != w.lights { w.lights = lights
+    w.dirty = true }
+  let u = w.ui, before = u.rects.index(true)
+  if w.view.wants_move { send(w, e) }
+  else { let was = u.rects.reduce(fn(a, r) => a * 2 % 1000003 + (r ? 1 : 0), 1)
+    send(w, e)
+    if !w.dead and was != u.rects.reduce(fn(a, r) => a * 2 % 1000003 + (r ? 1 : 0), 1) { w.dirty = true } }
+  set_cursor(w.dead ? "arrow" : u.cursor)
+}
+fn on_down(e) {
+  let now = time.now()
+  mouse.clicks = now - mouse.last < 420 and abs(e.x - mouse.lx) < 5 and abs(e.y - mouse.ly) < 5 ? mouse.clicks + 1 : 1
+  mouse.last = now
+  mouse.lx = e.x
+  mouse.ly = e.y
+  mouse.down = true
+  if dialog { draw_dialog(e)
+    return dmg_all() }
+  if menu { let i = menu_at(e.x, e.y), in_menu = e.x >= menu.x and e.x < menu.x + menu.w and e.y >= menu.y and e.y < menu.y + menu.h
+    if i >= 0 { menu.hot = i
+      return null }
+    if in_menu { return null }
+    if e.y < BAR { return bar_click(e.x) }
+    close_menu()
+    return null }
+  if pad { if e.y > 60 and e.y < 120 and abs(e.x - SW / 2) < 140 { return null }
+    let id = pad_at(e.x, e.y)
+    return close_pad(id ? fn() { launch(id) } : null) }
+  if expose { return close_expose(expose_at(e.x, e.y)) }
+  if spot { let b = spot_box(), i = floor((e.y - b[1] - 64) / 46)
+    if e.x > b[0] and e.x < b[0] + b[2] and e.y > b[1] and e.y < b[1] + b[3] { if i >= 0 and i < spot.hits.len() { spot.at = i
+        spot_key({key: "enter"}) }
+      return null }
+    close_popups()
+    return null }
+  if center { let m = center
+    if e.x >= m.x and e.x < m.x + m.w and e.y >= m.y and e.y < m.y + m.h { mouse.grab = {kind: "center"}
+      draw_center(e)
+      return dmg_center() }
+    if e.y >= BAR { return close_popups() } }
+  for i, t in toasts { if e.x > SW - 352 and e.y >= BAR + 12 + i * 82 and e.y < BAR + 82 + i * 82 { hide_toast(t)
+      return null } }
+  if e.y < BAR { return bar_click(e.x) }
+  let it = dock_at(e.x, e.y)
+  if it { if e.button == 1 { return dock_menu(it) }
+    dock.press = it.id
+    return dmg_dock() }
+  if e.y >= dock.y and e.x >= dock.x and e.x < dock.x + dock.w { return null }
+  let w = win_at(e.x, e.y)
+  if !w {
+    if e.button == 1 { return desk_menu(e.x, e.y) }
+    let p = desk_at(e.x, e.y)
+    if p and mouse.clicks == 2 { open_path(p) }
+    if p != desk.sel { desk.sel = p
+      dmg(SW - 420, BAR, 420, SH - BAR) }
+    return null
+  }
+  focus(w)
+  let ed = edge(w, e.x, e.y)
+  if ed != "" and e.button == 0 { mouse.grab = {kind: "size", w, e: ed, sx: e.x, sy: e.y, r: [w.x, w.y, w.w, w.h], want: [w.w, w.h]}
+    return null }
+  let lx = e.x - w.x, ly = e.y - w.y
+  if e.button == 0 and lx >= 10 and lx < 72 and ly >= 10 and ly < 30 { mouse.grab = {kind: "light", w, i: floor((lx - 10) / 20.7)}
+    return null }
+  send(w, e)
+  if w.dead { return null }
+  if !e.used and e.button == 0 and ly < TITLE + (w.view.drag_extra ?? 0) {
+    if mouse.clicks == 2 and !w.app.fixed { return zoom(w) }
+    mouse.grab = {kind: "move", w, dx: lx, dy: ly, sx: e.x, sy: e.y, snap: null}
+  } else if e.button == 0 { mouse.grab = {kind: "app", w} }
+}
+fn on_up(e) {
+  mouse.down = false
+  let g = mouse.grab
+  mouse.grab = null
+  if dialog { draw_dialog(e)
+    return dmg_all() }
+  if menu { let i = menu_at(e.x, e.y)
+    if i >= 0 and i == menu.hot and !(menu.fresh and !g and false) { let act = menu.items[i].action
+      close_menu()
+      if act { act() } }
+    return null }
+  if dock.press { let it = dock_at(e.x, e.y), p = dock.press
+    dock.press = null
+    dmg_dock()
+    if it and it.id == p { dock_click(it) }
+    return null }
+  if !g { return null }
+  if g.kind == "center" { if center { draw_center(e)
+      dmg_center() }
+    return null }
+  let w = g.w
+  if w.dead { return null }
+  if g.kind == "app" { send(w, e) }
+  else if g.kind == "light" { let lx = e.x - w.x, ly = e.y - w.y
+    if ly >= 10 and ly < 30 and floor((lx - 10) / 20.7) == g.i { if g.i == 0 { close_window(w, true) } else if g.i == 1 { minimize(w) } else if !w.app.fixed { zoom(w) } } }
+  else if g.kind == "move" and g.snap != null and !w.app.fixed { tile(w, g.snap) }
+}
+fn on_scroll(e) {
+  if menu or dialog or pad or expose { return null }
+  let w = win_at(e.x, e.y)
+  if w and e.y >= BAR { send(w, e) }
+}
+fn on_key(e) {
+  let k = e.key, mod = e.ctrl or e.cmd
+  if (k == "space" and mod) or (k == "shift" and e.alt) or (k == "alt" and e.shift) { if !e.repeat { toggle_layout() }
+    return null }
+  if dialog { draw_dialog(e)
+    return dmg_all() }
+  if k == "space" and e.alt { return spot ? close_popups() : open_spot() }
+  if k == "tab" and (e.alt or e.cmd) { return switch_step(e.shift) }
+  if k == "f3" { return expose ? close_expose() : open_expose() }
+  if k == "f4" and !e.alt { return pad ? close_pad() : open_pad() }
+  if k == "print" { return screenshot() }
+  if menu { if k == "esc" { close_menu() }
+    else if k == "down" or k == "up" { let n = menu.items.len(), i = menu.hot
+      for q in 0..n { i = (i + (k == "down" ? 1 : n - 1) + (i < 0 and k == "up" ? 1 : 0)) % n
+        if !menu.items[i].sep and !menu.items[i].off { break } }
+      menu.hot = i
+      dmg_menu() }
+    else if k == "enter" and menu.hot >= 0 { let act = menu.items[menu.hot].action
+      close_menu()
+      if act { act() } }
+    return null }
+  if pad { return pad_key(e) }
+  if expose { return k == "esc" ? close_expose() : null }
+  if spot { return spot_key(e) }
+  if center and k == "esc" { return close_popups() }
+  let w = front()
+  if !w { return null }
+  // Terminals keep Ctrl for programs, so there the window shortcuts need Cmd
+  let win_mod = w.app.raw_keys ? e.cmd or (e.ctrl and e.shift) : mod
+  if win_mod and !e.alt { match k {
+      "w" => return close_window(w, true)
+      "q" => return quit_app(w.app.id)
+      "m" => return minimize(w)
+      "," => { launch("settings")
+        return null }
+      "n" => { if !e.shift and w.app.single != true and !w.view.own_new { new_window(w.app)
+          return null } }
+    } }
+  if e.alt and k == "f4" { return close_window(w, true) }
+  e.x = mouse.x
+  e.y = mouse.y
+  if w.view.key { e.used = false
+    if protect(w, fn() => w.view.key(e)) == true { w.dirty = true
+      return null } }
+  if !w.dead { send(w, e) }
+}
+fn screenshot() {
+  let dir = core.home + "/Pictures"
+  if !fs.exists(dir) { fs.mkdir(dir) }
+  let n = core.free_name(dir, "screenshot.png")
+  if back.save(core.join(dir, n)) { notify(tr("บันทึกภาพหน้าจอแล้ว", "Screenshot saved"), n, "photos") }
+}
+
+// ================================================================ start
+fn on_resize() {
+  let s = screen.size()
+  SW = s.w
+  SH = s.h
+  wall = wallpaper.make(SW, SH)
+  if pad { pad = null }
+  expose = null
+  close_popups()
+  for w in wins { w.x = clamp(w.x, 60 - w.w, SW - 60)
+    w.y = clamp(w.y, BAR, max(BAR, SH - 80))
+    if w.w > SW - 12 or w.h > SH - BAR - 12 { resize_window(w, min(w.w, SW - 12), min(w.h, SH - BAR - 12))
+      w.x = max(6, min(w.x, SW - w.w - 6)) } }
+  dock_layout()
+  desk.key = null
+  desk_scan()
+  dmg_all()
+}
+core.hooks.merge({launch, notify, open_path, open_dialog, apply, move_to_trash, empty_trash, scan_user_apps, desk_scan, check_trash, set_mode: fn(w, h) { if screen.set_mode(w, h) { core.settings.mode = "{w}x{h}"
+      core.save()
+      on_resize()
+      return true }
+    return false }, registry, order, net, icon_of: fn(id) => registry[id] ? registry[id].icon_name : "user", app_name})
+fn first_run() {
+  for d in ["Desktop", "Documents", "Downloads", "Pictures", "Apps", ".Trash", ".config"] { if !fs.exists(core.join(core.home, d)) { fs.mkdir(core.join(core.home, d)) } }
+  let mark = core.home + "/.config/welcomed"
+  if !fs.exists(mark) { fs.write(mark, "1")
+    let src = sys_dir + "/welcome"
+    for n in fs.list(src) ?? [] { let to = n.starts("app-") ? core.home + "/Apps/" + n.sub(4) : core.home + "/Documents/" + n
+      if !fs.exists(to) { fs.write(to, fs.read(src + "/" + n) ?? "") } }
+    after(900, fn() { notify(tr("ยินดีต้อนรับสู่ Wavy OS", "Welcome to Wavy OS"), tr("กด Alt+Space เพื่อค้นหา", "Press Alt+Space to search"), "files") }) }
+}
+fn loop() {
+  let last = 0, slow = 0, times = sys.env("WAVY_FRAMES") ? [] : null   // set WAVY_FRAMES to print frame times on exit
+  while true {
+    let now = time.now(), wait = 1000 - now % 1000 + 1
+    for t in timers { wait = min(wait, t.at - now) }
+    for w in wins { if !w.dead and w.view and w.view.interval { wait = min(wait, w.next_tick - now) } }
+    if anims.len() > 0 or damage.len() > 0 { wait = 15.5 - (now - last) }
+    for w in wins { if w.dirty and !w.min { wait = 15.5 - (now - last) } }
+    let events = screen.poll(max(0, wait)), shots = []
+    for e in events { match e.type {
+        "move" => on_move(e)
+        "down" => on_down(e)
+        "up" => on_up(e)
+        "scroll" => on_scroll(e)
+        "key" => on_key(e)
+        "keyup" => { if switcher and (e.key == "alt" or e.key == "cmd") { switch_done() } }
+        "resize" => on_resize()
+        "shot" => shots.push(e.path)
+        "quit" => { if times and times.len() > 0 { times.sort()
+            let n = times.len()
+            print("frames {n}  median {round(times[floor(n / 2)], 2)}  p95 {round(times[floor(n * 0.95)], 2)}  worst {round(times[n - 1], 2)} ms") }
+          core.save()
+          return null }
+      } }
+    now = time.now()
+    if timers.len() > 0 { let due = timers.filter(fn(t) => t.at <= now)
+      if due.len() > 0 { timers = timers.filter(fn(t) => t.at > now)
+        for t in due { t.f() } } }
+    for w in wins.copy() { if !w.dead and w.view and w.view.tick {
+        if w.view.live or (w.view.interval and now >= w.next_tick) { w.next_tick = now + (w.view.interval ?? 0)
+          if protect(w, fn() => w.view.tick(now)) == true { w.dirty = true } } } }
+    if now - slow > 1000 { slow = now
+      let d = core.local_date(), t = core.clock_text(d)
+      if !clock_shown.ends(t) { dmg(0, 0, SW, BAR) }
+      read_net()
+      check_trash()
+      desk_scan() }
+    if now - last < 14 and shots.len() == 0 { continue }
+    run_anims(now)
+    for w in wins { if w.dirty and !w.min and !w.dead { draw_window(w) } }
+    if damage.len() > 0 { if dialog and dialog.surf { draw_dialog() }
+      compose()
+      if times { times.push(time.now() - now) }
+      last = now }
+    for p in shots { back.save(p) }
+  }
+}
+let mode = core.settings.mode.split("x")
+back = mode.len() == 2 ? screen.open(num(mode[0]), num(mode[1])) : screen.open()
+screen.layout(core.settings.layout)
+let size = screen.size()
+SW = size.w
+SH = size.h
+first_run()
+load_apps()
+on_resize()
+for a in sys.args() { launch(a) }
+loop()
