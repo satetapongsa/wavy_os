@@ -1,0 +1,162 @@
+// Turns untrusted HTML into plain blocks of text and links. No scripts, styles, forms or
+// images are ever run or fetched. Everything here is memory safe Wavy code.
+let entities = {amp: "&", lt: "<", gt: ">", quot: "\"", apos: "'", nbsp: " ", ndash: "–", mdash: "—", hellip: "…", copy: "©", reg: "®", laquo: "«", raquo: "»", lsquo: "‘", rsquo: "’", ldquo: "“", rdquo: "”", bull: "•", middot: "·", times: "×", rarr: "→", larr: "←", deg: "°", trade: "™", euro: "€", zwnj: "", zwj: "", shy: ""}
+let skip = {script: 1, style: 1, noscript: 1, template: 1, svg: 1, iframe: 1, select: 1, textarea: 1, button: 1, object: 1, head: 1, label: 1}
+let blocks = {p: 1, div: 1, section: 1, article: 1, header: 1, footer: 1, main: 1, nav: 1, aside: 1, ul: 1, ol: 1, dl: 1, dt: 1, dd: 1, table: 1, tr: 1, form: 1, fieldset: 1, figure: 1, figcaption: 1, address: 1, blockquote: 1, center: 1, details: 1, summary: 1}
+let MAX_BLOCKS = 4000
+
+fn decode(s) {
+  if !s.has("&") { return s }
+  let parts = s.split("&"), out = [parts[0]]
+  for i in 1..parts.len() { let p = parts[i], k = p.bfind(";"), done = false
+    if k > 0 and k < 12 { let n = p.bsub(0, k), rest = p.bsub(k + 1), v = null
+      if n.starts("#") { let code = null
+        if n.starts("#x") or n.starts("#X") { code = 0
+          for c in n.bsub(2).lower() { let d = "0123456789abcdef".find(c)
+            if d < 0 { code = null
+              break }
+            code = code * 16 + d } } else { code = num(n.bsub(1)) }
+        if code != null and code >= 32 and code < 0x110000 and !(code >= 0xd800 and code < 0xe000) and !(code >= 127 and code < 160) { v = chr(code) } }
+      else { v = entities[n] }
+      if v != null { out.push(v + rest)
+        done = true } }
+    if !done { out.push("&" + p) } }
+  return out.join()
+}
+fn attr(tag, name) {   // value of name="..." inside a tag
+  let low = tag.lower(), at = 0
+  while true {
+    let i = low.bfind(name, at)
+    if i < 0 { return null }
+    at = i + name.bytes()
+    let b = low.byte(i - 1), j = at
+    if !(b == 32 or b == 10 or b == 9 or b == 13 or b == 47 or b == 34 or b == 39) { continue }
+    while low.byte(j) == 32 { j += 1 }
+    if low.byte(j) != 61 { continue }
+    j += 1
+    while low.byte(j) == 32 { j += 1 }
+    let q = low.byte(j)
+    if q == 34 or q == 39 { let e = tag.bfind(chr(q), j + 1)
+      return e < 0 ? null : decode(tag.bsub(j + 1, e)) }
+    let e = j
+    while e < tag.bytes() and tag.byte(e) > 32 { e += 1 }
+    return decode(tag.bsub(j, e))
+  }
+}
+fn parse(src) {
+  let out = [], pos = 0, n = src.bytes(), title = "", text = [], len = 0, links = [], link = null, kind = "p", pre = false, depth = 0, gap = true, before = null
+  fn flush() {
+    let t = text.join()
+    if t.trim() != "" and out.len() < MAX_BLOCKS { out.push({kind, text: t, links, indent: depth}) }
+    text = []
+    len = 0
+    links = []
+    gap = true
+    if link { link[0] = 0 }
+  }
+  fn add(s) {
+    if !pre { let w = s.split()
+      if w.len() == 0 { if s != "" and !gap { text.push(" ")
+          len += 1
+          gap = true }
+        return null }
+      let a = s.byte(0), z = s.byte(s.bytes() - 1)
+      s = (a <= 32 and !gap ? " " : "") + w.join(" ") + (z <= 32 ? " " : "")
+      gap = z <= 32 }
+    text.push(s)
+    len += s.len()
+  }
+  fn end_link() { if link and len > link[0] { links.push([link[0], len, link[1]]) }
+    link = null }
+  while pos < n and out.len() < MAX_BLOCKS {
+    let lt = src.bfind("<", pos)
+    if lt < 0 { lt = n }
+    if lt > pos { add(decode(src.bsub(pos, lt))) }
+    if lt >= n { break }
+    if src.bsub(lt, lt + 4) == "<!--" { let e = src.bfind("-->", lt + 4)
+      pos = e < 0 ? n : e + 3
+      continue }
+    let gt = src.bfind(">", lt)
+    if gt < 0 { break }
+    let tag = src.bsub(lt + 1, gt), close = tag.starts("/"), e = close ? 1 : 0, a = e
+    pos = gt + 1
+    while e < tag.bytes() and tag.byte(e) > 32 and tag.byte(e) != 47 { e += 1 }
+    let name = tag.bsub(a, min(e, a + 20)).lower()
+    if name == "title" and !close and title == "" { let q = src.bfind("</", pos)
+      if q > 0 { title = decode(src.bsub(pos, min(q, pos + 400))).split().join(" ")
+        pos = q }
+      continue }
+    if name == "head" { continue }
+    if skip.has(name) and !close and !tag.ends("/") { let q = pos, found = -1   // jump to the matching end tag
+      while found < 0 { q = src.bfind("</", q)
+        if q < 0 { break }
+        if src.bsub(q + 2, q + 2 + name.bytes()).lower() == name { found = q }
+        q += 2 }
+      if found >= 0 { let f = src.bfind(">", found)
+        pos = f < 0 ? n : f + 1 } else if name == "script" or name == "style" { pos = n }
+      continue }
+    if name == "main" { end_link()   // show the main part of a page and leave the site navigation out
+      flush()
+      kind = "p"
+      if !close and !before { before = out
+        out = [] }
+      else if close and before { let size = 0
+        for b in out { size += b.text.len() }
+        if size > 400 { break }
+        before.extend(out)
+        out = before }
+      continue }
+    match name {
+      "br" => { if pre { add("\n") } else { flush() } }
+      "a" => { end_link()
+        if !close { let h = attr(tag, "href")
+          if h and h.trim() != "" { link = [len, h.trim()] } } }
+      "h1", "h2", "h3", "h4", "h5", "h6" => { flush()
+        kind = close ? "p" : name }
+      "li" => { flush()
+        if !close and (attr(tag, "class") ?? "").has("interlanguage-link") { let q = src.bfind("</li", pos)   // long language lists
+          if q > 0 { pos = q }
+          continue }
+        kind = close ? "p" : "li" }
+      "pre" => { flush()
+        pre = !close
+        kind = close ? "p" : "pre" }
+      "hr" => { flush()
+        out.push({kind: "hr", text: "", links: [], indent: 0}) }
+      "td", "th" => { if close { add("   ") } }
+      "img" => { let t = attr(tag, "alt")
+        if t and t.trim().len() > 2 and !pre { add(" [" + t.trim() + "] ") } }
+      else => { if blocks.has(name) { flush()
+          if name == "blockquote" or name == "dd" { depth = max(0, min(4, depth + (close ? -1 : 1))) }
+          if kind != "pre" { kind = "p" } } }
+    }
+  }
+  end_link()
+  flush()
+  return {title, blocks: out}
+}
+// Absolute address of a link, or null when a page must not lead there
+fn resolve(base, href) {
+  let low = href.lower()
+  if low.starts("http://") or low.starts("https://") { return href }
+  if href.starts("#") { return null }
+  let i = href.find(":"), sl = href.find("/")
+  if i >= 0 and (sl < 0 or i < sl) { return null }   // javascript:, data:, file: and friends
+  let p = base.find("://")
+  if p < 0 or base.starts("file:") { return null }
+  if href.starts("//") { return base.sub(0, p + 1) + href }
+  let root = base.find("/", p + 3), host = root < 0 ? base : base.sub(0, root), path = root < 0 ? "/" : base.sub(root).split("?")[0].split("#")[0]
+  if href.starts("/") { return host + href }
+  if href.starts("?") { return host + path + href }
+  let dir = path.sub(0, path.rfind("/") + 1).split("/"), rest = href.split("/")
+  dir.pop()
+  for s in rest { if s == ".." { if dir.len() > 1 { dir.pop() } } else if s != "." { dir.push(s) } }
+  return host + dir.join("/")
+}
+fn encode(s) {   // percent-encode a query
+  let out = []
+  for i in 0..s.bytes() { let b = s.byte(i)
+    if (b >= 48 and b <= 57) or (b >= 65 and b <= 90) or (b >= 97 and b <= 122) or b == 45 or b == 46 or b == 95 { out.push(chr(b)) }
+    else { out.push("%" + "0123456789ABCDEF"[floor(b / 16)] + "0123456789ABCDEF"[b % 16]) } }
+  return out.join()
+}

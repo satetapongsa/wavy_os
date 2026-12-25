@@ -1,0 +1,223 @@
+use core
+use icons
+use html
+use ui as uilib
+let app = {id: "surf", name: "เว็บ", name_en: "Surf", w: 960, h: 600, min_w: 480, min_h: 320}
+let tr = core.tr
+let marks = [["วิกิพีเดียไทย", "https://th.m.wikipedia.org/wiki/หน้าหลัก", 0x4b5563], ["Wikipedia", "https://en.m.wikipedia.org/wiki/Main_Page", 0x0a7aff], ["Hacker News", "https://news.ycombinator.com", 0xf7821b], ["Linux Kernel", "https://www.kernel.org", 0x34b858], ["NPR Text", "https://text.npr.org", 0xf4503f], ["Example", "https://example.com", 0x8e5cf7]]
+let look = {h1: [26, 700, 20], h2: [21, 700, 18], h3: [17.5, 600, 14], h4: [15.5, 600, 12], h5: [15, 600, 10], h6: [15, 600, 10], p: [15, 400, 9], li: [15, 400, 5], pre: [13, 1400, 10]}
+type Surf {
+  fn init(win, arg) {
+    self.win = win
+    self.live = true
+    self.bar = uilib.field_state()
+    self.back = []
+    self.fwd = []
+    self.url = ""
+    self.page = null
+    self.scroll = {y: 0}
+    self.job = null
+    self.error = null
+    self.reader = 720
+    if arg { self.visit(arg) } else { win.ui.focus = self.bar }
+  }
+  fn open(arg) { self.visit(arg) }
+  fn visit(text) {
+    let t = text.trim()
+    if t == "" { return null }
+    let u = t
+    if !(t.starts("http://") or t.starts("https://") or t.starts("file://")) {
+      if !t.has(" ") and t.has(".") and !t.ends(".") { u = "https://" + t } else { u = "https://html.duckduckgo.com/html/?q=" + html.encode(t) } }
+    if self.url != "" { self.back.push([self.url, self.scroll.y]) }
+    self.fwd = []
+    self.load(u, 0)
+  }
+  fn load(u, y) {
+    if self.job { self.job.kill() }
+    self.job = null
+    self.url = u
+    self.bar.text = self.readable(u)
+    self.bar.off = 0
+    self.bar.sel = null
+    self.error = null
+    self.want_y = y
+    self.win.ui.focus = null
+    self.win.set_title(u)
+    for ch in u { if ord(ch) < 33 { u = u.replace(ch, "%20") } }
+    if u.starts("file://") {   // only reachable from the address bar or Files, never from a page
+      let p = u.sub(7), t = fs.read(p)
+      if t == null { self.page = null
+        self.error = fs.error() } else { self.show(t, "text/html") }
+      return null }
+    // Arguments go straight to curl, not through a shell. Only http(s) is allowed, even after redirects.
+    self.job = sys.spawn(["curl", "-sSL", "--globoff", "--compressed", "--proto", "=http,https", "--proto-redir", "=http,https", "--max-redirs", "8", "--connect-timeout", "10", "--max-time", "30", "--max-filesize", "8000000", "-A", "Mozilla/5.0 (X11; Linux x86_64) Surf/1.0", "-H", "Accept: text/html,text/plain;q=0.9", "-w", "\n%\{http_code}\t%\{content_type}\t%\{url_effective}", "--url", self.ascii(u)])
+    self.job.close()
+    self.win.redraw()
+  }
+  fn ascii(u) { let out = []   // international addresses are sent percent-encoded
+    for i in 0..u.bytes() { let b = u.byte(i)
+      out.push(b < 128 ? chr(b) : "%" + "0123456789ABCDEF"[floor(b / 16)] + "0123456789ABCDEF"[b % 16]) }
+    return out.join() }
+  fn tick(now) {
+    if !self.job { return false }
+    if !self.job.done() { return floor(now / 60) != floor((now - 16) / 60) }
+    let t = self.job.read(), code = self.job.code()
+    self.job = null
+    if code != 0 { self.page = null
+      self.error = {[6]: tr("หาที่อยู่เว็บนี้ไม่พบ หรือยังไม่ได้ต่ออินเทอร์เน็ต", "Address not found, or no internet connection"), [7]: tr("เชื่อมต่อเว็บนี้ไม่ได้", "Could not connect"), [28]: tr("เว็บตอบช้าเกินไป", "The site took too long to respond"), [35]: tr("เชื่อมต่อแบบปลอดภัยไม่สำเร็จ", "Secure connection failed"), [60]: tr("ใบรับรองของเว็บนี้ไม่น่าเชื่อถือ จึงไม่เปิดให้", "The site's certificate is not trusted, so it was not opened"), [63]: tr("หน้าเว็บใหญ่เกินไป", "The page is too large")}[code] ?? tr("เปิดหน้าเว็บไม่ได้ (รหัส {code})", "Could not open the page (code {code})")
+      return true }
+    let cut = t.rfind("\n"), info = t.sub(cut + 1).split("\t")
+    if info.len() == 3 { t = t.sub(0, cut)
+      if info[2].starts("http") { self.url = info[2]
+        self.bar.text = self.readable(info[2]) }
+      if num(info[0]) >= 400 { self.note = tr("เว็บตอบกลับด้วยรหัส {info[0]}", "The site answered with code {info[0]}") } else { self.note = null } }
+    self.show(t, info.len() == 3 ? info[1] : "text/html")
+    return true
+  }
+  fn show(t, mime) {
+    if mime.has("html") or mime == "" { self.page = html.parse(t) }
+    else if mime.starts("text/") or mime.has("json") { self.page = {title: "", blocks: [{kind: "pre", text: t.sub(0, 200000), links: [], indent: 0}]} }
+    else { self.page = null
+      self.error = tr("Surf เปิดเอกสารชนิดนี้ไม่ได้ ({mime})", "Surf cannot show this mime of document ({mime})")
+      return null }
+    self.laid = null
+    self.scroll.y = self.want_y ?? 0
+    self.win.set_title(self.page.title != "" ? self.page.title : self.url)
+  }
+  fn layout(w) {
+    if self.laid == w { return self.lines }
+    self.laid = w
+    let y = 24, out = []
+    for b in self.page.blocks {
+      if b.kind == "hr" { out.push({y: y + 10, hr: true})
+        y += 22
+        continue }
+      let q = look[b.kind] ?? look.p, ind = b.indent * 22 + (b.kind == "li" ? 20 : 0), lead = floor(q[0] * 1.62), t = b.kind == "pre" ? b.text.replace("\t", "  ") : b.text
+      y += q[2]
+      let s = gfx.wrap(t, w - ind, q[0], q[1], true), n = t.len()
+      for i, a in s { let z = i + 1 < s.len() ? s[i + 1] : n, segs = [], line = t.sub(a, z).replace("\n", "")
+        let at = a
+        for l in b.links { if l[1] > a and l[0] < z { let p = max(a, l[0]), e = min(z, l[1])
+            if p > at { segs.push([at - a, p - a, null]) }
+            segs.push([p - a, e - a, l[2]])
+            at = e } }
+        if at < z { segs.push([at - a, z - a, null]) }
+        out.push({y: y + lead / 2, text: line, segs, x: ind, size: q[0], weight: q[1], dot: b.kind == "li" and i == 0, lead})
+        y += lead }
+    }
+    self.lines = out
+    self.height = y + 40
+    return out
+  }
+  fn go(from, to) { if from.len() > 0 { to.push([self.url, self.scroll.y])
+      let p = from.pop()
+      self.load(p[0], p[1]) } }
+  fn key(e) { let mod = e.ctrl or e.cmd
+    if mod and e.key == "l" { self.win.ui.focus = self.bar
+      self.bar.sel = 0
+      self.bar.cur = self.bar.text.len()
+      return true }
+    if mod and e.key == "r" { if self.url != "" { self.load(self.url, self.scroll.y) }
+      return true }
+    if e.alt and e.key == "left" { self.go(self.back, self.fwd)
+      return true }
+    if e.alt and e.key == "right" { self.go(self.fwd, self.back)
+      return true }
+    if self.win.ui.focus == null { let d = {down: 60, up: -60, pagedown: 480, pageup: -480, space: 480, home: -10000000, end: 10000000}[e.key]
+      if d { self.scroll.y = max(0, self.scroll.y + d)
+        return true } }
+    return false }
+  fn menus() => [{title: tr("หน้าเว็บ", "Page"), items: [{label: tr("โหลดใหม่", "Reload"), key: "Ctrl R", off: self.url == "", action: fn() { self.load(self.url, 0) }}, {label: tr("ไปที่ช่องที่อยู่", "Open Location"), key: "Ctrl L", action: fn() { self.win.ui.focus = self.bar }}, {label: tr("คัดลอกที่อยู่", "Copy Address"), off: self.url == "", action: fn() { core.clipboard.text = self.url }}, {sep: true}, {label: tr("หน้าเริ่มต้น", "Start Page"), action: fn() { self.url = ""
+          self.page = null
+          self.error = null
+          self.bar.text = ""
+          self.win.set_title(tr("เว็บ", "Surf")) }}]}]
+  fn draw(u) {
+    let g = u.g, c = core.c, w = u.w, h = u.h, top = 48
+    g.fill(0, 0, w, h, c.bg)
+    if self.page {
+      let cw = min(self.reader, w - 70), x0 = floor((w - cw) / 2), lines = self.layout(cw), go = null
+      u.scroll(self.scroll, 0, top, w, h - top, self.height)
+      // binary search for the first visible line
+      let a = 0, z = lines.len()
+      while a < z { let m = floor((a + z) / 2)
+        if lines[m].y < self.scroll.y - 40 { a = m + 1 } else { z = m } }
+      while a < lines.len() { let l = lines[a], y = top + l.y - self.scroll.y
+        a += 1
+        if y > h + 30 { break }
+        if l.hr { g.fill(x0, y, cw, 1, c.line)
+          continue }
+        if l.dot { g.circle(x0 + l.x - 11, y, 2.4, c.text2) }
+        if l.segs.len() <= 1 and (l.segs.len() == 0 or !l.segs[0][2]) { g.text(x0 + l.x, y, l.text, l.size, c.text, l.weight)
+          continue }
+        let xs = gfx.xs(l.text, l.size, l.weight), last = xs.len() - 1
+        for s in l.segs { let x = x0 + l.x + xs[min(s[0], last)], sw = xs[min(s[1], last)] - xs[min(s[0], last)], part = l.text.sub(s[0], s[1])
+          if s[2] { if u.hit(x, y - l.lead / 2, sw, l.lead) { go = s[2] }
+            if u.hov { u.cursor = "hand"
+              self.over = s[2]
+              g.fill(x, y + l.size * 0.55, sw, 1, c.accent) }
+            g.text(x, y, part, l.size, c.accent, l.weight) }
+          else { g.text(x, y, part, l.size, c.text, l.weight) } } }
+      u.end_scroll(self.scroll)
+      if self.note { g.fill(0, h - 28, w, 28, gfx.mix(c.bg, c.orange, 0.2))
+        g.text(16, h - 14, self.note, 12.5, c.text) }
+      if go { let to = html.resolve(self.url, go)
+        if to and to.has("duckduckgo.com/l/?") { let i = to.find("uddg=")   // search results point through a redirect; go straight there
+          if i > 0 { let raw = to.sub(i + 5).split("&")[0], real = self.unescape(raw)
+            if real.starts("http://") or real.starts("https://") { to = real } } }
+        if to { self.visit(to) } }
+    } else if self.error { icons.glyph(g, "net", w / 2 - 28, h / 2 - 80, 56, c.text3, 1.2)
+      u.text(w / 2, h / 2, tr("เปิดหน้านี้ไม่ได้", "Cannot open this page"), 18, c.text, 600, 1)
+      let y = h / 2 + 28
+      for l in gfx.wrap(self.error, min(500, w - 60), 14) { u.text(w / 2, y, l, 14, c.text2, 400, 1)
+        y += 22 }
+      if u.button(w / 2 - 55, y + 10, 110, 32, tr("ลองใหม่", "Try Again")) { self.load(self.url, 0) }
+    } else if !self.job {
+      icons.logo(g, w / 2 - 45, 90, 90, c.accent)
+      u.text(w / 2, 190, "Surf", 30, c.text, 700, 1)
+      u.text(w / 2, 222, tr("อ่านเว็บแบบสะอาด ไม่มีโฆษณา ไม่มีสคริปต์", "Read the web cleanly: no ads, no scripts"), 14, c.text2, 400, 1)
+      let n = min(3, max(1, floor((w - 60) / 190))), x0 = (w - n * 190 + 14) / 2
+      for i, m in marks { let x = x0 + (i % n) * 190, y = 262 + floor(i / n) * 66
+        if u.hit(x, y, 176, 54) { self.visit(m[1]) }
+        g.rect(x, y, 176, 54, 12, u.hov ? c.press : c.card)
+        g.circle(x + 28, y + 27, 14, m[2])
+        g.text(x + 28, y + 27, m[0].sub(0, 1), 14, 0xffffff, 700, 1)
+        g.text(x + 52, y + 27, gfx.fit(m[0], 116, 13.5, 500), 13.5, c.text, 500) }
+    }
+    // toolbar last so the page scrolls under it
+    g.fill(0, 0, w, top, c.bar)
+    g.fill(0, top - 1, w, 1, c.line)
+    if u.icon_button(84, 10, 28, "back", self.back.len() > 0) { self.go(self.back, self.fwd) }
+    if u.icon_button(112, 10, 28, "forward", self.fwd.len() > 0) { self.go(self.fwd, self.back) }
+    if u.icon_button(w - 40, 10, 28, self.job ? "close" : "refresh", self.url != "") { if self.job { self.job.kill() } else { self.load(self.url, self.scroll.y) } }
+    let fw = min(620, w - 200)
+    if u.field(self.bar, max(148, (w - fw) / 2), 9, fw - max(0, 148 - (w - fw) / 2), 30, tr("ค้นหาหรือพิมพ์ที่อยู่เว็บ", "Search or enter an address"), {glyph: self.url.starts("https://") ? "check" : "search"}) == "enter" { self.visit(self.bar.text) }
+    if self.job { let t = time.now() / 700 % 1
+      g.rect(w * t - 90, top - 3, 180, 3, 1.5, c.accent) }
+  }
+  fn readable(s) {   // show %E0%B8.. in the path as letters; anything odd stays encoded
+    let k = s.find("/", 8)
+    if k < 0 or !s.has("%") { return s }
+    let out = s.sub(0, k), i = out.bytes()
+    fn hex(j) { if s.byte(j) != 37 { return -1 }
+      let a = "0123456789abcdef".find(s.bsub(j + 1, j + 2).lower()), z = "0123456789abcdef".find(s.bsub(j + 2, j + 3).lower())
+      return a < 0 or z < 0 ? -1 : a * 16 + z }
+    while i < s.bytes() { let v = hex(i), n = v >= 0xe0 and v < 0xf0 ? 3 : v >= 0xc2 and v < 0xe0 ? 2 : 0, code = n == 3 ? v % 16 : v % 32
+      for j in 1..n { let t = hex(i + j * 3)
+        if t < 128 or t > 191 { n = 0
+          break }
+        code = code * 64 + t % 64 }
+      let ok = n > 0 and code > 0xa0 and !(code >= 0xd800 and code < 0xf900) and !(code >= 0x2000 and code < 0x2070) and code < 0xfe00
+      if ok { out += chr(code)
+        i += n * 3 } else { out += chr(s.byte(i) < 128 ? s.byte(i) : 63)
+        i += 1 } }
+    return out }
+  fn unescape(s) { let out = "", i = 0, bytes = []   // only plain ASCII addresses are followed directly
+    while i < s.bytes() { let b = s.byte(i)
+      if b == 37 and i + 2 < s.bytes() { let a = "0123456789abcdef".find(s.bsub(i + 1, i + 2).lower()), z = "0123456789abcdef".find(s.bsub(i + 2, i + 3).lower()), v = a * 16 + z
+        out += v > 32 and v < 127 ? chr(v) : s.bsub(i, i + 3)
+        i += 3 } else { out += chr(b)
+        i += 1 } }
+    return out }
+}
+fn start(win, arg) => Surf(win, type_of(arg) == "string" ? arg : null)
