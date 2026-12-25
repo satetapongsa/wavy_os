@@ -745,7 +745,7 @@ fn open_center() { close_popups()
   dmg_center() }
 fn dmg_center() { dmg(center.x - 40, center.y - 30, center.w + 60, center.h + 90) }
 let net = {up: false, ip: ""}
-fn read_net() { let t = json.parse(fs.read("/run/wavy-net.json") ?? "") ?? {}, was = net.up
+fn read_net() { let t = sys.net(), was = net.up
   net.up = t.up == true
   net.ip = str(t.ip ?? "")
   if was != net.up and center { draw_center()
@@ -1273,8 +1273,13 @@ fn first_run() {
       if !fs.exists(to) { fs.write(to, fs.read(src + "/" + n) ?? "") } }
     after(900, fn() { notify(tr("ยินดีต้อนรับสู่ Wavy OS", "Welcome to Wavy OS"), tr("กด Alt+Space เพื่อค้นหา", "Press Alt+Space to search"), "files") }) }
 }
+fn show_times(l) { if !l or l.len() == 0 { return null }
+  l.sort()
+  let n = l.len()
+  print("frames {n}  median {round(l[floor(n / 2)], 2)}  p95 {round(l[floor(n * 0.95)], 2)}  worst {round(l[n - 1], 2)} ms")
+  l.clear() }
 fn loop() {
-  let last = 0, slow = 0, times = sys.env("WAVY_FRAMES") ? [] : null   // set WAVY_FRAMES to print frame times on exit
+  let last = 0, slow = 0, times = sys.env("WAVY_FRAMES") ? [] : null   // set WAVY_FRAMES to print frame times
   while true {
     let now = time.now(), wait = 1000 - now % 1000 + 1
     for t in timers { wait = min(wait, t.at - now) }
@@ -1291,9 +1296,7 @@ fn loop() {
         "keyup" => { if switcher and (e.key == "alt" or e.key == "cmd") { switch_done() } }
         "resize" => on_resize()
         "shot" => shots.push(e.path)
-        "quit" => { if times and times.len() > 0 { times.sort()
-            let n = times.len()
-            print("frames {n}  median {round(times[floor(n / 2)], 2)}  p95 {round(times[floor(n * 0.95)], 2)}  worst {round(times[n - 1], 2)} ms") }
+        "quit" => { show_times(times)
           core.save()
           return null }
       } }
@@ -1315,7 +1318,8 @@ fn loop() {
     for w in wins { if w.dirty and !w.min and !w.dead { draw_window(w) } }
     if damage.len() > 0 { if dialog and dialog.surf { draw_dialog() }
       compose()
-      if times { times.push(time.now() - now) }
+      if times { times.push(time.now() - now)
+        if times.len() >= 240 { show_times(times) } }
       last = now }
     for p in shots { back.save(p) }
   }

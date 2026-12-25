@@ -110,7 +110,7 @@ type Settings {
         let st = sys.stats()
         y = self.fact(u, y, tr("รับแล้ว", "Received"), core.size_text(st.net_rx ?? 0))
         y = self.fact(u, y, tr("ส่งแล้ว", "Sent"), core.size_text(st.net_tx ?? 0)) }
-      "storage" => { let q = fs.space(core.home) ?? {total: 1, free: 1}, used = q.total - q.free, live = fs.read("/run/wavy-live") != null
+      "storage" => { let q = fs.space(core.home) ?? {total: 1, free: 1}, used = q.total - q.free, live = (fs.read("/proc/cmdline") ?? "").has("wavy.live")
         g.rect(x, y, w - x - 24, 96, 10, c.card)
         g.text(x + 16, y + 24, tr("ไฟล์ของคุณ", "Your files"), 13.5, c.text, 600)
         g.text(r, y + 24, tr("ใช้ {core.size_text(used)} จาก {core.size_text(q.total)}", "{core.size_text(used)} of {core.size_text(q.total)} used"), 12.5, c.text2, 400, 2)
