@@ -1,0 +1,22 @@
+# Build results
+/dist/
+/out/
+*.ova
+*.iso
+*.img
+*.vdi
+*.vmdk
+*.o
+
+# Secrets and local settings
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Editors and systems
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

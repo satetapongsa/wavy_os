@@ -1,0 +1,5 @@
+dist
+*.ova
+*.iso
+.git
+out
