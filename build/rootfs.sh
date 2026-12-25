@@ -20,7 +20,8 @@ chmod 644 $R/etc/fstab $R/etc/inittab
 mkdir -p $R/system/bin $R/system/fonts
 cp -r /src/system/. $R/system/
 cp "/src/docs/คู่มือภาษา Wavy.md" $R/system/welcome/
-cp /out/wavy /out/wavy-session $R/system/bin/
+cp /out/wavy /out/wavy-session /pictures/wavy-wallpaper $R/system/bin/
+rm -rf $R/system/wallpapers && cp -r /pictures/wallpapers $R/system/
 cp -L /usr/share/fonts/inter/InterVariable.ttf /usr/share/fonts/noto/NotoSansThai-Regular.ttf /usr/share/fonts/noto/NotoSansThai-Medium.ttf /usr/share/fonts/noto/NotoSansThai-SemiBold.ttf /usr/share/fonts/noto/NotoSansThai-Bold.ttf /usr/share/fonts/jetbrains-mono/JetBrainsMono-Regular.ttf /usr/share/fonts/jetbrains-mono/JetBrainsMono-Bold.ttf $R/system/fonts/
 chown -R 0:0 $R/system
 find $R/system -type d -exec chmod 755 {} + ; find $R/system -type f -exec chmod 644 {} +
@@ -29,6 +30,7 @@ ln -sf /system/bin/wavy $R/usr/bin/wavy
 # drivers are part of the kernel; the lists let modprobe and lsmod answer correctly
 rel=$(cat /modules/release); mkdir -p $R/lib/modules/$rel
 cp /modules/modules.* $R/lib/modules/$rel/ && chroot $R depmod $rel
+grep -q "^ENCRYPT_METHOD" $R/etc/login.defs || echo "ENCRYPT_METHOD SHA512" >> $R/etc/login.defs   # a method that the C library can check
 # users: root is locked, the desktop user has administrator rights through sudo
 chroot $R addgroup -g 1000 wavy
 chroot $R adduser -D -u 1000 -G wavy -s /bin/bash -g "Wavy" wavy

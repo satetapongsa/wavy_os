@@ -7,6 +7,7 @@
 *.vdi
 *.vmdk
 *.o
+/system/wallpapers/
 
 # Secrets and local settings
 .env

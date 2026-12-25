@@ -8,6 +8,11 @@ FROM tools AS runtime
 COPY runtime /src/runtime
 RUN make -s -C /src/runtime -j"$(nproc)" OUT=/tmp/b LDMODE=-static-pie LIBS=-lstdc++ all && mkdir /out && cp /tmp/b/wavy /tmp/b/wavy-session /out/ && strip /out/*
 
+# the pictures are drawn by code during the build, and the program goes into the system too
+FROM tools AS pictures
+COPY tools /src/tools
+RUN mkdir /out && gcc -O3 -march=x86-64-v2 -ffast-math -static -s -I/usr/include/stb -o /out/wavy-wallpaper /src/tools/wallpapers.c -lm -lpthread && sh /src/tools/wallpapers.sh /out/wavy-wallpaper /out/wallpapers
+
 FROM tools AS check
 COPY --from=runtime /out/wavy /tmp/wavy
 COPY system /src/system
@@ -20,6 +25,7 @@ COPY --from=wavy-kernel /modules /modules
 COPY build/rootfs.sh /src/build/rootfs.sh
 COPY rootfs /src/rootfs
 COPY --from=runtime /out /out
+COPY --from=pictures /out /pictures
 COPY --from=check /passed /passed
 COPY docs /src/docs
 COPY system /src/system
