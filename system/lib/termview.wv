@@ -1,17 +1,15 @@
 // A terminal inside a window, used by the Terminal app and by the code editor.
 use core
-let size = 13.5
+let normal = 13.5      // letter size; the chosen one is kept in the settings and shared by all terminals
 let special = {up: "A", down: "B", right: "C", left: "D", home: "H", end: "F"}
 let tilde = {insert: "2", delete: "3", pageup: "5", pagedown: "6", f5: "15", f6: "17", f7: "18", f8: "19", f9: "20", f10: "21", f11: "23", f12: "24"}
 let fkeys = {f1: "P", f2: "Q", f3: "R", f4: "S"}
-let ctrl_keys = {"[": 27, "\\": 28, "]": 29, "6": 30, "/": 31, "-": 31}
+let ctrl_keys = {"[": 27, "\\": 28, "]": 29, "6": 30, "/": 31}
 type Terminal {
   fn init(win, arg, top = 40) {   // top: height of the title above it; the rest of the window's width is used
     self.win = win
     self.top = top
     self.live = true
-    self.cw = gfx.measure("MMMMMMMMMM", size, 1400) / 10
-    self.ch = 19
     self.fit(win.w, win.h - top)
     let shell = sys.env("SHELL") ?? "", cmd = [fs.exists(shell) ? shell : "/bin/sh", "-l"], cwd = core.home
     if type_of(arg) == "string" and fs.exists(arg) { cwd = arg }
@@ -21,8 +19,18 @@ type Terminal {
     self.term = sys.terminal(self.cols, self.rows, cmd, cwd)
     self.ended = false
   }
-  fn fit(w, h) { self.cols = max(4, floor((w - 20) / self.cw))
+  fn fit(w, h) { let s = core.settings.term_size, k = screen.scale()
+    if s != self.size or k != self.k { self.size = s
+      self.k = k
+      self.cw = gfx.measure("MMMMMMMMMM", s, 1400) / 10
+      self.ch = round(s * 19 / normal) }
+    self.cols = max(4, floor((w - 20) / self.cw))
     self.rows = max(2, floor((h - 12) / self.ch)) }
+  fn zoom(d) {   // d: 1 larger, -1 smaller, 0 normal
+    let s = core.settings.term_size
+    core.settings.term_size = d == 0 ? normal : clamp(round(d > 0 ? s * 1.12 : s / 1.12, 1), 7, 40)
+    core.save()
+    self.win.redraw() }
   fn tick(now) {
     if self.ended { return false }
     let ch = self.term.update(), i = null
@@ -37,9 +45,12 @@ type Terminal {
     if t { core.clipboard.text = t } }
   fn paste() { if core.clipboard.text != "" { let t = core.clipboard.text.replace("\n", "\r")
       self.term.send(self.term.info().bracket ? "\e[200~" + t.replace("\e", "") + "\e[201~" : t) } }
-  fn menus() => [{title: core.tr("แก้ไข", "Edit"), items: [{label: core.tr("คัดลอก", "Copy"), key: "Ctrl Shift C", action: fn() { self.copy() }}, {label: core.tr("วาง", "Paste"), key: "Ctrl Shift V", action: fn() { self.paste() }}]}]
+  fn menus() => [{title: core.tr("แก้ไข", "Edit"), items: [{label: core.tr("คัดลอก", "Copy"), key: "Ctrl Shift C", action: fn() { self.copy() }}, {label: core.tr("วาง", "Paste"), key: "Ctrl Shift V", action: fn() { self.paste() }}, {sep: true}, {label: core.tr("ขยายตัวหนังสือ", "Larger Text"), key: "Ctrl +", action: fn() { self.zoom(1) }}, {label: core.tr("ย่อตัวหนังสือ", "Smaller Text"), key: "Ctrl -", action: fn() { self.zoom(-1) }}, {label: core.tr("ขนาดปกติ", "Normal Size"), key: "Ctrl 0", action: fn() { self.zoom(0) }}]}]
   fn key(e) {
     let k = e.key, t = self.term, out = null
+    if e.ctrl and !e.alt { let d = {"=": 1, "+": 1, "-": -1, "0": 0}[k]   // also from the number pad
+      if d != null { self.zoom(d)
+        return true } }
     if e.cmd or (e.ctrl and e.shift) { match k { "c" => { self.copy()
           return true }
         "v" => { self.paste()
@@ -78,6 +89,9 @@ type Terminal {
     let cx = floor((mx0 - 10) / self.cw + 0.5), cy = floor((my0 - 6) / self.ch)
     if over { u.cursor = "text" }
     let mx = floor((mx0 - 10) / self.cw), info = self.term.info()
+    if e and e.type == "scroll" and e.ctrl { self.zoom(e.dy < 0 ? 1 : -1)
+      e.used = true
+      e = null }
     // Programs like htop, vim and tmux can take the mouse; Shift gives it back to the terminal
     if e and info.mouse > 0 and !e.shift and u.active != "sel" and !(e.type == "down" and e.button == 1) { match e.type {
         "scroll" => { self.term.mouse(0, e.dy < 0 ? 64 : 65, mx, cy, false)
@@ -98,7 +112,7 @@ type Terminal {
               self.term.select(cx, cy, 1) } } }
         "move" => { if u.active == "sel" { self.term.select(cx, cy, 0) } } } }
     g.clip(x0, y0, w, h)
-    g.term(self.term, x0 + 10, y0 + 6, self.cw, self.ch, size, 0xd8dee9, u.focused and self.idle != true, 0x5fe3a1, 0x5a5aa9ff)
+    g.term(self.term, x0 + 10, y0 + 6, self.cw, self.ch, self.size, 0xd8dee9, u.focused and self.idle != true, 0x5fe3a1, 0x5a5aa9ff)
     if self.ended { g.text(x0 + 10, y0 + h - 14, core.tr("— โปรแกรมจบแล้ว ปิดหน้าต่างได้ —", "— finished, you can close this window —"), 12, 0x8a93a3) }
     g.unclip()
   }
