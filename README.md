@@ -34,16 +34,18 @@ You need VirtualBox 7 or later and a 64-bit (x86-64) computer.
 
 **To try it without saving anything**, use `WavyOS.iso`:
 
-1. Create a new machine of type Linux, Other Linux (64-bit), with at least 2048 MB of memory and 1 processor.
+1. Create a new machine of type Linux, Other Linux (64-bit), with at least 2048 MB of memory and 2 to 4 processors.
 2. Set Settings > Display > Graphics Controller to VBoxSVGA, and Settings > Audio > Audio Controller to ICH AC97. The VMSVGA and Intel HD Audio devices of VirtualBox can make the system hang on a restart.
 3. Insert `WavyOS.iso` as the disc and click Start.
 
 Check your downloads against `SHA256SUMS`.
 
-### Number of processors
+### Processors, memory and disk
 
-`WavyOS.ova` uses 1 processor. When Hyper-V is active on Windows (WSL and Docker use it too), VirtualBox stops the clock of a machine with several processors for moments at a time.
-If the host does not use Hyper-V, you can choose 2 to 4 processors in Settings > System > Processor. Web pages then open faster.
+`WavyOS.ova` uses 4 processors, 4 GB of memory and a disk that grows as you use it, up to 30 GB. You can change the first two in Settings > System while the machine is off:
+
+- **Processors:** programs use all of them except the last, which keeps the clock of the machine steady. When Hyper-V is active on Windows (WSL and Docker use it too), VirtualBox would otherwise stop that clock for seconds at a time. `nproc` therefore shows 3 of 4.
+- **Memory:** 2 GB is enough for the desktop. Choose 8 GB for many browser tabs or containers, if the computer has 16 GB or more.
 
 ## Getting started
 

@@ -15,6 +15,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versions: [S
 
 ### Changed
 - The normal size of menus, text and icons is 25% larger
+- The appliance has 4 processors, 4 GB of memory and a 30 GB disk
+- Programs run on all processors except the last, which keeps the clock of the machine steady under Hyper-V
 - README and third-party list are in English and name the author
 
 ## [1.0.0] - 2026-12-26
