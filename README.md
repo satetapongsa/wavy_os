@@ -1,117 +1,125 @@
 # Wavy OS
 
-ระบบปฏิบัติการลินุกซ์สำหรับ Oracle VirtualBox ที่มีภาษาโปรแกรมของตัวเองชื่อ **Wavy**
-หน้าจอและแอปทุกตัวเขียนด้วยภาษานี้ ส่วนเทอร์มินัลใช้คำสั่งและโปรแกรมลินุกซ์ได้เต็มรูปแบบ
+A Linux operating system for Oracle VirtualBox with its own programming language, **Wavy**.
+The desktop and its built-in apps are written in that language, and the terminal runs ordinary Linux commands and programs.
 
-![หน้าจอหลัก](docs/images/desktop.png)
-![เทอร์มินัล](docs/images/terminal.png)
+Made in Thailand by **Satetapong Sanguansuk** ([@satetapongsa](https://github.com/satetapongsa)).
 
-## มีอะไรบ้าง
+[Download the latest release](https://github.com/satetapongsa/wavy_os/releases/latest)
 
-- **ลินุกซ์เต็มระบบ** เคอร์เนล 6.18 ติดตั้งโปรแกรมด้วย `apk` มี bash, git, python, ssh, vim, htop, tmux มาให้ และใช้ Docker ได้
-- **เว็บเบราว์เซอร์** Firefox เปิดในหน้าต่างของ Wavy ใช้ล็อกอิน ดูวิดีโอ และพิมพ์ไทยได้
-- **โปรแกรมแก้โค้ด** เปิดทั้งโฟลเดอร์ มีแท็บ สีตามภาษา 25 ภาษา ค้นหาและแทนที่ และเทอร์มินัลในหน้าต่างเดียวกัน กด `F5` เพื่อรัน
-- **เข้าสู่ระบบด้วยรหัสผ่าน** ตั้งรหัสได้ตั้งแต่เปิดครั้งแรก ปุ่มออกจากระบบอยู่มุมขวาบนสุด
-- **ธีม** ภาพพื้นหลังที่วาดด้วยโค้ด 14 แบบ สีของระบบปรับตามภาพ และสั่งวาดภาพใหม่ในเครื่องได้
-- **เครือข่าย** ใช้อินเทอร์เน็ตของเครื่องหลักผ่านสายแลนของ VirtualBox ทันที และใช้ไวไฟได้เมื่อเสียบอุปกรณ์ยูเอสบี
-- **แอปอื่น ๆ** ไฟล์ โน้ต สตูดิโอเขียนแอป เทอร์มินัล ปฏิทิน รูปภาพ วาดรูป เครื่องคิดเลข นาฬิกา เกม 2048 ตัวดูการทำงาน อ่านเว็บแบบเบา และตั้งค่า
-- **ภาษา Wavy** เขียนด้วยคำไทยหรืออังกฤษก็ได้ เขียนแอปของตัวเองแล้วเปิดใช้ในเครื่องได้ทันที ([คู่มือภาษา](docs/คู่มือภาษา%20Wavy.md))
-- **ใช้ทรัพยากรน้อย** หลังเปิดเครื่องใช้หน่วยความจำราว 200 MB และบีบอัดหน่วยความจำของโปรแกรมที่ไม่ได้ใช้ให้เอง
+![Desktop](docs/images/desktop.png)
+![Terminal](docs/images/terminal.png)
 
-## ติดตั้งใน VirtualBox
+## Features
 
-ต้องมี VirtualBox 7 ขึ้นไป และเครื่องแบบ 64 บิต (x86-64)
+- **Full Linux system**: kernel 6.18, packages through `apk`, with bash, git, python, ssh, vim, htop and tmux included. Docker can be installed.
+- **Web browser**: Firefox in a Wavy window, with sign-ins, video and Thai typing.
+- **Code editor**: folders, tabs, colours for 25 languages, search and replace, and a terminal in the same window. Press `F5` to run.
+- **Password sign-in**: set a password on the first start. Log out is at the top right of the screen.
+- **Themes**: 14 wallpapers drawn by code. The system colours follow the picture, and you can have new pictures drawn on the machine.
+- **Network**: uses the internet connection of the host computer right away. Wi-Fi works with a USB adapter.
+- **More apps**: files, notes, a studio for writing apps, terminal, calendar, photos, paint, calculator, clock, the 2048 game, a system monitor, a light web reader and settings.
+- **The Wavy language**: write with English or Thai keywords, and use your own apps on the machine at once ([language guide](docs/language-guide.md)).
+- **Low memory use**: about 200 MB after start. Memory of programs that are not in use is compressed.
+- **English and Thai**: the system starts in Thai. To switch, open the settings app (the gear in the dock), choose the page `ภาษาและแป้นพิมพ์` (Language & Keyboard) and select English.
 
-**แบบติดตั้งถาวร** ใช้ `WavyOS.ova`
+## Install in VirtualBox
 
-1. ดับเบิลคลิก `WavyOS.ova` หรือเลือก File > Import Appliance
-2. กด Finish แล้วกด Start
+You need VirtualBox 7 or later and a 64-bit (x86-64) computer.
 
-**แบบทดลอง ไม่บันทึกข้อมูล** ใช้ `WavyOS.iso`
+**To install it permanently**, use `WavyOS.ova`:
 
-1. สร้างเครื่องใหม่ เลือกชนิด Linux, Other Linux (64-bit) หน่วยความจำ 2048 MB ขึ้นไป และ 1 ซีพียู
-2. ที่ Settings > Display เลือก Graphics Controller เป็น VBoxSVGA และที่ Settings > Audio เลือก Audio Controller เป็น ICH AC97 เพราะ VMSVGA กับ Intel HD Audio ของ VirtualBox อาจทำให้ค้างตอนเริ่มเครื่องใหม่
-3. ใส่ `WavyOS.iso` เป็นแผ่นดิสก์แล้วกด Start
+1. Double-click `WavyOS.ova`, or choose File > Import Appliance.
+2. Click Finish, then Start.
 
-### จำนวนซีพียู
+**To try it without saving anything**, use `WavyOS.iso`:
 
-ไฟล์ `WavyOS.ova` ตั้งไว้ที่ 1 ซีพียู เพราะเมื่อ Windows เปิด Hyper-V อยู่ (รวมถึง WSL และ Docker) VirtualBox จะหยุดเดินเวลาเป็นช่วง ๆ ถ้าเครื่องเสมือนมีหลายซีพียู
-ถ้าเครื่องหลักไม่ได้ใช้ Hyper-V เพิ่มเป็น 2 ถึง 4 ซีพียูได้ที่ Settings > System > Processor จะเปิดเว็บได้เร็วขึ้น
+1. Create a new machine of type Linux, Other Linux (64-bit), with at least 2048 MB of memory and 1 processor.
+2. Set Settings > Display > Graphics Controller to VBoxSVGA, and Settings > Audio > Audio Controller to ICH AC97. The VMSVGA and Intel HD Audio devices of VirtualBox can make the system hang on a restart.
+3. Insert `WavyOS.iso` as the disc and click Start.
 
-ตรวจไฟล์ที่ดาวน์โหลดได้จาก `SHA256SUMS`
+Check your downloads against `SHA256SUMS`.
 
-## เริ่มใช้งาน
+### Number of processors
 
-เปิดครั้งแรกระบบจะให้ตั้งรหัสผ่าน จะข้ามก็ได้ ผู้ใช้ของเครื่องชื่อ `wavy`
-เมื่อมีรหัสผ่าน เครื่องจะถามรหัสตอนเปิดและหลังออกจากระบบ และ `sudo` จะถามรหัสเดียวกัน ถ้าไม่ตั้ง `sudo` จะใช้ได้โดยไม่ถาม
-เปลี่ยนหรือเอารหัสออกได้ที่ ตั้งค่า > บัญชีและรหัสผ่าน
+`WavyOS.ova` uses 1 processor. When Hyper-V is active on Windows (WSL and Docker use it too), VirtualBox stops the clock of a machine with several processors for moments at a time.
+If the host does not use Hyper-V, you can choose 2 to 4 processors in Settings > System > Processor. Web pages then open faster.
 
-### อินเทอร์เน็ต
+## Getting started
 
-VirtualBox ส่งอินเทอร์เน็ตของเครื่องหลักเข้ามาเป็นสายแลนแบบ NAT ไม่ว่าเครื่องหลักจะต่อไวไฟหรือสาย จึงใช้ได้ทันทีโดยไม่ต้องตั้งค่า
-เครื่องเสมือนมองไม่เห็นการ์ดไวไฟในโน้ตบุ๊ก ถ้าอยากเลือกไวไฟเองใน Wavy OS ให้เสียบอุปกรณ์ไวไฟแบบยูเอสบี เลือกอุปกรณ์นั้นที่เมนู Devices > USB ของ VirtualBox แล้วเปิด ตั้งค่า > เครือข่าย
+On the first start the system asks you to set a password. You can skip this. The user of the machine is called `wavy`.
+With a password, the machine asks for it at start and after you log out, and `sudo` asks for the same one. Without a password, `sudo` works without asking.
+You can change or remove the password in Settings > Account & Password.
 
-### โปรแกรมเพิ่ม
+### Internet
 
-ติดตั้งโปรแกรมเพิ่ม เช่น
+VirtualBox passes the connection of the host to the machine as a wired NAT network, whether the host itself uses Wi-Fi or a cable. It works without any setup.
+A virtual machine cannot see the Wi-Fi card of a laptop. To choose Wi-Fi networks inside Wavy OS, plug in a USB Wi-Fi adapter, select it in the VirtualBox menu Devices > USB, then open Settings > Network.
+
+### More programs
+
+For example:
 
 ```sh
 sudo apk add -U nodejs gcc musl-dev
 sudo apk add docker && sudo rc-service docker start
 ```
 
-| ปุ่ม | ทำอะไร |
+### Keyboard shortcuts
+
+| Keys | Action |
 |---|---|
-| `Alt+Space` | ค้นหาแอปและไฟล์ |
-| `Alt+Tab` | สลับแอป |
-| `F3` | ดูหน้าต่างทั้งหมด |
-| `F4` | แอปทั้งหมด |
-| `Ctrl+Space` หรือ `Alt+Shift` | สลับภาษาไทยและอังกฤษ |
-| `Ctrl+N` `Ctrl+W` `Ctrl+M` `Ctrl+Q` | เปิดใหม่ ปิด ย่อ และออก |
-| `Cmd+L` | ล็อกหน้าจอ (ปุ่ม Windows คือ `Cmd`) |
-| `Print Screen` | บันทึกภาพหน้าจอ |
+| `Alt+Space` | Search apps and files |
+| `Alt+Tab` | Switch between apps |
+| `F3` | Show all windows |
+| `F4` | Show all apps |
+| `Ctrl+Space` or `Alt+Shift` | Switch between Thai and English typing |
+| `Ctrl+N` `Ctrl+W` `Ctrl+M` `Ctrl+Q` | New, close, minimise and quit |
+| `Cmd+L` | Lock the screen (`Cmd` is the Windows key) |
+| `Print Screen` | Save a picture of the screen |
 
-ในเทอร์มินัลให้กด `Shift` เพิ่ม เช่น `Ctrl+Shift+W` เพราะ `Ctrl` เป็นของโปรแกรมลินุกซ์
+In the terminal, add `Shift`, as in `Ctrl+Shift+W`, because `Ctrl` belongs to the Linux programs.
 
-ถ้าหน้าจอเปิดไม่ขึ้น ระบบจะพาไปที่หน้าจอข้อความเอง บันทึกอยู่ที่ `/var/log/wavy.log`
+If the desktop cannot start, the system switches to a text console. The log is in `/var/log/wavy.log`.
 
-## สร้างไฟล์เอง
+## Build it yourself
 
-ต้องมี Docker อย่างเดียว ครั้งแรกใช้เวลานานเพราะต้องสร้างเคอร์เนล
+You only need Docker. The first build takes a long time because it compiles the kernel.
 
 ```sh
 docker build -f build/kernel.Dockerfile -t wavy-kernel .
 docker build -f build/image.Dockerfile --output dist .
 ```
 
-ได้ `dist/WavyOS.ova` และ `dist/WavyOS.iso` ชุดทดสอบของภาษาจะรันก่อนทุกครั้ง ถ้าไม่ผ่านจะไม่มีไฟล์ออกมา
+This creates `dist/WavyOS.ova` and `dist/WavyOS.iso`. The language tests run first, and no files are created if they fail.
 
-## โครงสร้าง
+## Project layout
 
-| โฟลเดอร์ | เนื้อหา |
+| Folder | Contents |
 |---|---|
-| `runtime/` | ตัวรันภาษา Wavy การวาดภาพ และการคุยกับเครื่อง เขียนด้วย C |
-| `xhost/` | ตัวนำโปรแกรมแบบ X11 เช่นเบราว์เซอร์มาแสดงในหน้าต่างของ Wavy |
-| `tools/` | ตัววาดภาพพื้นหลัง และคลิปบอร์ดที่ใช้ร่วมกับเครื่องหลัก |
-| `system/` | หน้าจอ แอป และไลบรารี เขียนด้วยภาษา Wavy |
-| `kernel/` | ค่าตั้งของเคอร์เนล |
-| `rootfs/` | ไฟล์ตั้งค่าของระบบ |
-| `build/` | ขั้นตอนสร้างเคอร์เนล ดิสก์ และไฟล์ส่งออก |
-| `tests/` | ชุดทดสอบภาษา และตัวสุ่มใช้งานหน้าจอ |
-| `docs/` | คู่มือ |
+| `runtime/` | The Wavy language runtime, drawing and hardware access, written in C |
+| `xhost/` | Shows X11 programs such as the browser in Wavy windows |
+| `tools/` | The wallpaper generator and the clipboard shared with the host |
+| `system/` | The desktop, apps and libraries, written in Wavy |
+| `kernel/` | Kernel configuration |
+| `rootfs/` | System configuration files |
+| `build/` | Build steps for the kernel, the disk and the release files |
+| `tests/` | Language tests and random use tests of the desktop |
+| `docs/` | Guides |
 
-## ความปลอดภัย
+## Security
 
-- หน้าจอและแอปทำงานด้วยผู้ใช้ธรรมดา ไม่ใช่ผู้ดูแลระบบ
-- บัญชี root ถูกล็อก และไม่มีบริการที่เปิดรับการเชื่อมต่อจากภายนอก
-- รหัสผ่านเก็บแบบ bcrypt และถ้าใส่ผิดหลายครั้งต้องรอก่อนลองใหม่
-- ส่วนที่มีสิทธิ์ผู้ดูแลรับเฉพาะคำสั่งที่กำหนดไว้ เช่น ปิดเครื่อง ตรวจรหัส และเชื่อมไวไฟ
-- คลิปบอร์ดใช้ร่วมกับเครื่องหลัก ปิดได้ที่เมนู Devices > Shared Clipboard ของ VirtualBox
+- The desktop and the apps run as a normal user, not as the administrator.
+- The root account is locked, and no service accepts connections from outside.
+- Passwords are stored with bcrypt, and repeated wrong tries make you wait.
+- The part with administrator rights accepts only a fixed list of requests, such as shutting down, checking a password and joining Wi-Fi.
+- The clipboard is shared with the host. You can turn this off in the VirtualBox menu Devices > Shared Clipboard.
 
-## สัญญาอนุญาต
+## Author
 
-โค้ดในคลังนี้ใช้สัญญาอนุญาต [MIT](LICENSE)
+Created by **Satetapong Sanguansuk**, a developer from Thailand. GitHub: [@satetapongsa](https://github.com/satetapongsa)
 
-## ส่วนประกอบจากผู้อื่น
+## Licence
 
-Wavy OS ใช้เคอร์เนลลินุกซ์และแพ็กเกจจาก Alpine Linux รายการและสัญญาอนุญาตอยู่ใน [THIRD_PARTY.md](THIRD_PARTY.md)
+The code in this repository is under the [MIT licence](LICENSE).
+Wavy OS also uses the Linux kernel and packages from Alpine Linux. They are listed with their licences in [THIRD_PARTY.md](THIRD_PARTY.md).
