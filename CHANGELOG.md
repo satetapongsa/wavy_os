@@ -12,12 +12,28 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versions: [S
 - VirtualBox appliance (`WavyOS.ova`) and live CD (`WavyOS.iso`)
 - Screen size follows the VirtualBox window; the disk grows to its full size on first start
 - Random use tests that look for crashes
+- Web browser: Firefox inside a Wavy window, with Thai keyboard, shared clipboard and window controls in its tab strip
+- Code editor with folders, tabs, colours for 25 languages, search, replace, run and a terminal
+- Sign-in screen with a password, log out at the top right, lock screen and automatic lock
+- Themes with wallpapers drawn by code, and new pictures on request
+- Network page: wired connection through VirtualBox, Wi-Fi with USB adapters
+- Sound with volume keys and a slider, text clipboard shared with the host computer, compressed memory
+
+### Changed
+- Window controls sit at the right of the title bar
+- The appliance uses one processor, the VBoxSVGA graphics controller and the ICH AC97 sound card
+- The light web reader is now called Reader
 
 ### Fixed
 - Kernel could hang at start with more than one processor
 - Crashes when a window was scaled at the edge of the picture or closed while moving
 - Disk was not closed cleanly at shutdown
+- The machine stood still for seconds at a time when VirtualBox runs next to Hyper-V
+- A restart could crash the kernel because of the emulated Intel HD Audio and VMSVGA devices; the appliance no longer uses them
+- The appliance was imported without a connection to the speakers of the host
+- The screen did not follow the window size with the VBoxSVGA graphics controller
 
 ### Security
-- The desktop runs as a normal user; the root part accepts only the words `poweroff` and `reboot`
+- The desktop runs as a normal user; the root part accepts only a short list of requests
+- Passwords are stored with bcrypt, wrong tries make the next ones wait, and `sudo` asks once a password is set
 - Root login is locked and no network service listens

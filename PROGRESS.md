@@ -6,25 +6,32 @@
 
 ## Done (the project can do this now)
 - [x] Wavy language with Thai and English keywords, language guide and tests (2026-12-26)
-- [x] Desktop, 13 apps, light and dark mode, Thai keyboard (2026-12-26)
+- [x] Desktop, apps, light and dark mode, Thai keyboard (2026-12-26)
 - [x] Terminal that runs ordinary Linux programs: bash, vim, htop, tmux, gcc, Docker (2026-12-26)
 - [x] VirtualBox appliance with permanent storage, and a live CD for BIOS and EFI (2026-12-26)
 - [x] Screen follows the VirtualBox window, shared folders, clean shutdown, recovery after a crash (2026-12-26)
+- [x] Web browser (Firefox) in a Wavy window (2026-12-26)
+- [x] Code editor with folders, tabs, search and a terminal (2026-12-26)
+- [x] Sign-in with a password, log out, lock (2026-12-26)
+- [x] Themes and wallpapers drawn by code (2026-12-26)
+- [x] Network page for wired and USB Wi-Fi connections (2026-12-26)
+- [x] Sound, shared clipboard, compressed memory (2026-12-26)
 
 ## Planned
-- [ ] Sound in the apps (the sound card itself works)
-- [ ] Clipboard shared with the host computer
+- [ ] Files and pictures on the shared clipboard (text works)
 
 ## Known issues
-- The web app is a simple reader: no JavaScript, logins or video
-- `sudo` asks for no password until the user sets one (see README)
-- Drivers are part of the kernel, so `lsmod` prints an error
+- A virtual machine cannot see the Wi-Fi card of the host; Wi-Fi networks need a USB adapter
+- With Hyper-V active on the host, more than one processor makes VirtualBox stall; the appliance uses one
+- The Intel HD Audio and the VMSVGA graphics that VirtualBox emulates can each crash the kernel after a restart; the appliance uses ICH AC97 and VBoxSVGA
+- No USB Wi-Fi adapter was at hand: Wi-Fi was tested with simulated radios
 
 ## Health
 | Check | Status | Last run |
 |---|---|---|
 | Language tests and guide examples | pass | 2026-12-26 |
 | Random use sessions | pass | 2026-12-26 |
+| 30 restarts of the appliance in a row | pass | 2026-12-26 |
 | Secrets scan | clean | 2026-12-26 |
 
 ## Tech stack
