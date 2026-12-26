@@ -53,6 +53,7 @@ type UI {
     self.focused = true
     self.clicks = 1
     self.again = false      // ask for another pass
+    self.fields = []        // text boxes of this pass, in the order Tab visits them
   }
   fn begin(g, w, h, ev) {
     self.g = g
@@ -62,13 +63,23 @@ type UI {
     self.ev = ev
     self.n = 0
     self.rects = []
+    self.fields = []
     self.clips = []
     self.cursor = "arrow"
     self.again = false
     g.noclip()
   }
   fn finish() {
-    if self.ev and self.ev.type == "up" { self.active = null }
+    let e = self.ev
+    if e and e.type == "up" { self.active = null }
+    if e and e.type == "key" and !e.used and e.key == "tab" and !e.ctrl and !e.alt and !e.cmd {   // Tab goes to the next box, Shift+Tab back
+      let n = self.fields.len(), i = self.fields.index(self.focus)
+      if n > 1 and i != null and i >= 0 { let st = self.fields[(i + (e.shift ? n - 1 : 1)) % n]
+        self.focus = st
+        st.cur = st.text.len()
+        st.sel = st.cur > 0 ? 0 : null
+        e.used = true
+        self.again = true } }
     self.ev = null
   }
   fn redraw() { self.again = true }
@@ -197,6 +208,7 @@ type UI {
     self.n += 1
     let over = self.inside(x, y, w, h)
     self.rects.push(over)
+    self.fields.push(st)
     if over { self.cursor = "text" }
     let secret = opts and opts.secret, shown = secret ? "•".repeat(st.text.len()) : st.text
     let xs = gfx.xs(shown, size), n = st.text.len()
