@@ -65,6 +65,13 @@ sudo apk add -U nodejs gcc musl-dev
 sudo apk add docker && sudo rc-service docker start
 ```
 
+### Size of menus, text and icons
+
+Open Settings > Display and move "Menu and text size" between 0% and 200%. It changes the menus, text and windows of the whole system.
+100% is the normal size and 200% is twice that. 0% is the smallest size that can still be read, 60% of normal. A small screen limits the largest size, and Settings shows that limit.
+
+Right-click the desktop to choose the size of the icons or to open Settings.
+
 ### Keyboard shortcuts
 
 | Keys | Action |
@@ -75,6 +82,9 @@ sudo apk add docker && sudo rc-service docker start
 | `F4` | Show all apps |
 | `Ctrl+Space` or `Alt+Shift` | Switch between Thai and English typing |
 | `Ctrl+N` `Ctrl+W` `Ctrl+M` `Ctrl+Q` | New, close, minimise and quit |
+| `Ctrl` and `+`, `-` or `0` | Larger, smaller or normal text in the terminal and the code editor |
+| `Num Lock` | Switch the number pad between numbers and arrows |
+| `Tab`, `Shift+Tab` | Next and previous text box; in the terminal, Tab completes names |
 | `Cmd+L` | Lock the screen (`Cmd` is the Windows key) |
 | `Print Screen` | Save a picture of the screen |
 

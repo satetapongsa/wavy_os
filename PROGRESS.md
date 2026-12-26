@@ -17,6 +17,7 @@
 - [x] Themes and wallpapers drawn by code (2026-12-26)
 - [x] Network page for wired and USB Wi-Fi connections (2026-12-26)
 - [x] Sound, shared clipboard, compressed memory (2026-12-26)
+- [x] Size of menus and text from 0% to 200%, terminal zoom, icon sizes, Num Lock and Caps Lock (2026-12-26)
 
 ## Planned
 - [ ] Files and pictures on the shared clipboard (text works)

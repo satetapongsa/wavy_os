@@ -6,6 +6,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versions: [S
 ## [Unreleased]
 
 ### Added
+- Size of menus, text and windows for the whole system, from 0% to 200%, in Settings > Display
+- Terminal text size with `Ctrl` and `+`, `-` or `0`, from the menu, or with `Ctrl` and the mouse wheel
+- Icon sizes and Settings in the right-click menu of the desktop
+- Num Lock switches the number pad; Num Lock and Caps Lock show a note and light their lamps
+- Tab and Shift+Tab move between text boxes
 - Language guide in English
 
 ### Changed
