@@ -124,17 +124,17 @@ static bool selected(Term *t, int x, int y) { if (!t->selon) return false; int a
 #define TERM Term *t = ((ObjHandle *)AS_OBJ(args[-1]))->ptr
 // g.term(terminal, x, y, cell_w, cell_h, font_size, fg, show_cursor, cursor_color, selection_color)
 FN(g_term) {
-  Surface *s = ((ObjHandle *)AS_OBJ(args[-1]))->ptr; Term *t = wv_unhandle(args[0], &K_TERM); if (!t) return wv_error("term: needs a terminal"); INT(1, x); INT(2, y); NUM(3, cw); INT(4, ch); NUM(5, size); NUM(6, f); NUM(8, cc); NUM(9, sc); uint32_t fg = premul((uint32_t)(int64_t)f), selc = premul((uint32_t)(int64_t)sc); int base = (int)(ch / 2 + size * .355 + .5);
-  for (int r = 0; r < t->rows; r++) { int w; Cell *row = rowat(t, r, &w); int py = y + r * ch; if (py + ch < s->clip.y0 || py > s->clip.y1) continue;
+  Surface *s = ((ObjHandle *)AS_OBJ(args[-1]))->ptr; Term *t = wv_unhandle(args[0], &K_TERM); if (!t) return wv_error("term: needs a terminal"); INT(1, x); INT(2, y); NUM(3, cw); NUM(4, lh); NUM(5, size); NUM(6, f); NUM(8, cc); NUM(9, sc); uint32_t fg = premul((uint32_t)(int64_t)f), selc = premul((uint32_t)(int64_t)sc); float z = s->k; x = topx(x, z); y = topx(y, z); cw *= z; lh *= z; size *= z; int thin = z < 1.5f ? 1 : (int)(z + .5f); // cells are laid out in pixels
+  for (int r = 0; r < t->rows; r++) { int w; Cell *row = rowat(t, r, &w); int py = y + (int)(r * lh + .5), ch = y + (int)((r + 1) * lh + .5) - py, base = (int)(ch / 2 + size * .355 + .5); if (py + ch < s->clip.y0 || py > s->clip.y1) continue;
     for (int c = 0; c < t->cols; c++) {
       Cell k = c < w ? row[c] : (Cell){.ch = ' '}; int px = x + (int)(c * cw + .5), pw = x + (int)((c + 1) * cw + .5) - px; uint32_t cf = color(k.fg, fg), cb = color(k.bg, 0); if (k.attr & A_BOLD && k.fg >= 1 && k.fg <= 8) cf = pal16[k.fg + 7]; if (k.attr & A_INV) { uint32_t q = cf; cf = cb ? cb : 0xff10141c; cb = q; } if (k.attr & A_DIM) cf = mul255(cf, 150);
       if (cb) fill_rect(s, px, py, pw, ch, cb);
       if (selected(t, c, r)) fill_rect(s, px, py, pw, ch, selc);
-      if (!t->hide && !t->view && r == t->cy && c == t->cx && !t->dead) { uint32_t q = premul((uint32_t)(int64_t)cc); if (!IS_FALSEY(args[7])) { fill_rect(s, px, py, pw, ch, q); cf = 0xff10141c; } else { fill_rect(s, px, py, pw, 1, q); fill_rect(s, px, py + ch - 1, pw, 1, q); fill_rect(s, px, py, 1, ch, q); fill_rect(s, px + pw - 1, py, 1, ch, q); } }
-      if (k.attr & A_UL) fill_rect(s, px, py + ch - 2, pw, 1, cf);
+      if (!t->hide && !t->view && r == t->cy && c == t->cx && !t->dead) { uint32_t q = premul((uint32_t)(int64_t)cc); if (!IS_FALSEY(args[7])) { fill_rect(s, px, py, pw, ch, q); cf = 0xff10141c; } else { fill_rect(s, px, py, pw, thin, q); fill_rect(s, px, py + ch - thin, pw, thin, q); fill_rect(s, px, py, thin, ch, q); fill_rect(s, px + pw - thin, py, thin, ch, q); } }
+      if (k.attr & A_UL) fill_rect(s, px, py + ch - 2 * thin, pw, thin, cf);
       if (k.ch == ' ' || !k.ch) continue;
       if (k.attr & A_WIDE) { pw = x + (int)((c + 2) * cw + .5) - px; if (cb) fill_rect(s, px, py, pw, ch, cb); }
-      if (k.ch >= 0x2500 && k.ch < 0x2580) { static const struct { uint16_t c; uint8_t m; } bx[] = {{0x2500, 3}, {0x2502, 12}, {0x250c, 10}, {0x2510, 9}, {0x2514, 6}, {0x2518, 5}, {0x251c, 14}, {0x2524, 13}, {0x252c, 11}, {0x2534, 7}, {0x253c, 15}}; int m = 0; for (size_t i = 0; i < sizeof bx / sizeof *bx; i++) if (bx[i].c == k.ch) m = bx[i].m; if (m) { int hx = px + pw / 2, hy = py + ch / 2; if (m & 1) fill_rect(s, px, hy, pw / 2 + 1, 1, cf); if (m & 2) fill_rect(s, hx, hy, pw - pw / 2, 1, cf); if (m & 4) fill_rect(s, hx, py, 1, ch / 2 + 1, cf); if (m & 8) fill_rect(s, hx, hy, 1, ch - ch / 2, cf); continue; } }
+      if (k.ch >= 0x2500 && k.ch < 0x2580) { static const struct { uint16_t c; uint8_t m; } bx[] = {{0x2500, 3}, {0x2502, 12}, {0x250c, 10}, {0x2510, 9}, {0x2514, 6}, {0x2518, 5}, {0x251c, 14}, {0x2524, 13}, {0x252c, 11}, {0x2534, 7}, {0x253c, 15}}; int m = 0; for (size_t i = 0; i < sizeof bx / sizeof *bx; i++) if (bx[i].c == k.ch) m = bx[i].m; if (m) { int hx = px + pw / 2, hy = py + ch / 2; if (m & 1) fill_rect(s, px, hy, pw / 2 + thin, thin, cf); if (m & 2) fill_rect(s, hx, hy, pw - pw / 2, thin, cf); if (m & 4) fill_rect(s, hx, py, thin, ch / 2 + thin, cf); if (m & 8) fill_rect(s, hx, hy, thin, ch - ch / 2, cf); continue; } }
       if (k.ch == 0x2588) { fill_rect(s, px, py, pw, ch, cf); continue; }
       uint32_t cp[3] = {k.ch, k.mark[0], k.mark[1]}; draw_cell(s, px, py + base, pw, cp, k.mark[1] ? 3 : k.mark[0] ? 2 : 1, size, cf, k.attr & A_BOLD);
     } }
