@@ -3,6 +3,7 @@
 > Last updated: 2026-12-26
 
 **What it is:** a Linux operating system for Oracle VirtualBox whose desktop and apps are written in its own language, Wavy.
+**Author:** Satetapong Sanguansuk ([@satetapongsa](https://github.com/satetapongsa)), Thailand
 
 ## Done (the project can do this now)
 - [x] Wavy language with Thai and English keywords, language guide and tests (2026-12-26)

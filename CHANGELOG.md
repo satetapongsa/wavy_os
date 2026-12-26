@@ -5,6 +5,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versions: [S
 
 ## [Unreleased]
 
+### Added
+- Language guide in English
+
+### Changed
+- README and third-party list are in English and name the author
+
 ## [1.0.0] - 2026-12-26
 
 ### Added
