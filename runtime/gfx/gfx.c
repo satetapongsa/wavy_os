@@ -28,8 +28,10 @@ Surface *surface_new(int w, int h) {
   if (h > 8192) h = 8192;
   Surface *s = calloc(1, sizeof *s); if (!s) abort();
   s->px = calloc((size_t)w * h, 4); if (!s->px) abort();
-  s->w = w; s->h = h; s->clip = (Rect){0, 0, w, h}; wv_bytes += (size_t)w * h * 4; return s; // counted so the collector frees unused images promptly
+  s->k = 1; s->w = s->lw = w; s->h = s->lh = h; s->clip = (Rect){0, 0, w, h}; wv_bytes += (size_t)w * h * 4; return s; // counted so the collector frees unused images promptly
 }
+float ui_scale = 1;
+Surface *canvas_new(int w, int h, float k) { Surface *s = surface_new(topx(w, k), topx(h, k)); s->k = k; s->lw = w; s->lh = h; return s; }
 void surface_free(void *p) { Surface *s = p; if (!s->borrowed) free(s->px); wv_bytes -= (size_t)s->w * s->h * 4; free(s); }
 uint32_t premul(uint32_t c) { uint32_t a = c >> 24; if (!a) return c | 0xff000000; if (a == 255) return c; return (mul255(c | 0xff000000, a) & 0xffffff) | a << 24; }
 
@@ -288,26 +290,32 @@ static void shadow(Surface *s, int x, int y, int w, int h, int corner, int blur,
 #define FN(name) static Value name(int argc, Value *args)
 #define SURF Surface *s = ((ObjHandle *)AS_OBJ(args[-1]))->ptr
 #define COLOR(i, n) uint32_t n; do { double _d; if (!arg_num(args, i, &_d)) return V_NULL; n = premul((uint32_t)(int64_t)_d); } while (0)
-FN(g_w) { SURF; return V_NUM(s->w); }
-FN(g_h) { SURF; return V_NUM(s->h); }
+// Whole numbers land on whole pixels, so lines and edges stay sharp at every scale; other positions keep their fraction
+static float snap(double v, float k) { return k == 1 ? (float)v : v == floor(v) ? (float)topx(v, k) : (float)(v * k); }
+static void area(const Surface *s, double *x, double *y, double *w, double *h) { if (s->k == 1) return; double x1 = snap(*x + *w, s->k), y1 = snap(*y + *h, s->k); if (*w > 0 && *w >= 1 && x1 - snap(*x, s->k) < 1) x1 = snap(*x, s->k) + 1; if (*h >= 1 && y1 - snap(*y, s->k) < 1) y1 = snap(*y, s->k) + 1; *x = snap(*x, s->k); *y = snap(*y, s->k); *w = x1 - *x; *h = y1 - *y; }
+static void iarea(const Surface *s, int *x, int *y, int *w, int *h) { double a = *x, b = *y, c = *w, d = *h; area(s, &a, &b, &c, &d); *x = (int)a; *y = (int)b; *w = (int)c; *h = (int)d; }
+FN(g_w) { SURF; return V_NUM(s->lw); }
+FN(g_h) { SURF; return V_NUM(s->lh); }
 FN(g_clear) { SURF; memset(s->px, 0, (size_t)s->w * s->h * 4); return V_NULL; }
-FN(g_fill) { SURF; INT(0, x); INT(1, y); INT(2, w); INT(3, h); COLOR(4, c); if (w > 0 && h > 0) fill_rect(s, x, y, MINI(w, 20000), MINI(h, 20000), c); return V_NULL; }
-FN(g_rect) { SURF; NUM(0, x); NUM(1, y); NUM(2, w); NUM(3, h); NUM(4, r); COLOR(5, c); box(s, x, y, w, h, r, c, c, 0); return V_NULL; }
-FN(g_grad) { SURF; NUM(0, x); NUM(1, y); NUM(2, w); NUM(3, h); NUM(4, r); COLOR(5, a); COLOR(6, b); OPTNUM(7, d, 0); box(s, x, y, w, h, r, a, b, (int)d); return V_NULL; }
-FN(g_border) { SURF; NUM(0, x); NUM(1, y); NUM(2, w); NUM(3, h); NUM(4, r); NUM(5, t); COLOR(6, c); if (w > 0 && h > 0) border(s, x, y, w, h, r, t, c); return V_NULL; }
-FN(g_circle) { SURF; NUM(0, x); NUM(1, y); NUM(2, r); COLOR(3, c); box(s, x - r, y - r, 2 * r, 2 * r, r, c, c, 0); return V_NULL; }
-FN(g_line) { SURF; NUM(0, x); NUM(1, y); NUM(2, x2); NUM(3, y2); NUM(4, w); COLOR(5, c); char t[200]; snprintf(t, sizeof t, "M%g %g L%g %g", x, y, x2, y2); fill_path(s, t, 0, 0, 1, w, c, c, false); return V_NULL; }
-FN(g_path) { SURF; STR(0, d); NUM(1, x); NUM(2, y); NUM(3, k); COLOR(4, c); uint32_t c2 = c; if (argc > 5) { COLOR(5, q); c2 = q; } fill_path(s, d->s, x, y, k, 0, c, c2, argc > 5); return V_NULL; }
-FN(g_stroke) { SURF; STR(0, d); NUM(1, x); NUM(2, y); NUM(3, k); NUM(4, w); COLOR(5, c); fill_path(s, d->s, x, y, k, w * k, c, c, false); return V_NULL; }
-FN(g_image) { SURF; Surface *i = wv_unhandle(args[0], &K_SURFACE); if (!i) return wv_error("image: first argument must be a surface"); NUM(1, x); NUM(2, y); OPTNUM(3, w, i->w); OPTNUM(4, h, i->h); OPTNUM(5, a, 1); OPTNUM(6, r, 0); image(s, i, x, y, w, h, (int)(fmax(0, fmin(1, a)) * 255 + .5), r); return V_NULL; }
-FN(g_genie) { SURF; Surface *i = wv_unhandle(args[0], &K_SURFACE); if (!i) return wv_error("genie: first argument must be a surface"); NUM(1, x); NUM(2, y); NUM(3, w); NUM(4, h); NUM(5, tx); NUM(6, ty); NUM(7, tw); NUM(8, t); genie(s, i, x, y, w, h, tx, ty, tw, t); return V_NULL; }
-FN(g_blur) { SURF; INT(0, x); INT(1, y); INT(2, w); INT(3, h); NUM(4, r); NUM(5, c); NUM(6, t); if (w > 0 && h > 0) frosted(s, x, y, w, h, r, c, (uint32_t)(int64_t)t); return V_NULL; }
-FN(g_shadow) { SURF; INT(0, x); INT(1, y); INT(2, w); INT(3, h); INT(4, c); INT(5, b); NUM(6, a); OPTNUM(7, hollow, 0); if (w > 0 && h > 0 && b > 0 && b < 200 && c >= 0 && c < 200) shadow(s, x, y, w, h, c, b, (int)(a * 255), hollow != 0); return V_NULL; }
-FN(g_clip) { SURF; NUM(0, x); NUM(1, y); NUM(2, w); NUM(3, h); if (s->nstack == 32) return wv_error("clip nested too deeply"); s->stack[s->nstack++] = s->clip; Rect r = {(int)floor(x), (int)floor(y), (int)ceil(x + w), (int)ceil(y + h)}; r.x0 = MAXI(r.x0, s->clip.x0); r.y0 = MAXI(r.y0, s->clip.y0); r.x1 = MAXI(r.x0, MINI(r.x1, s->clip.x1)); r.y1 = MAXI(r.y0, MINI(r.y1, s->clip.y1)); s->clip = r; return V_NULL; }
+FN(g_fill) { SURF; INT(0, x); INT(1, y); INT(2, w); INT(3, h); COLOR(4, c); w = MINI(w, 20000); h = MINI(h, 20000); iarea(s, &x, &y, &w, &h); if (w > 0 && h > 0) fill_rect(s, x, y, w, h, c); return V_NULL; }
+FN(g_rect) { SURF; NUM(0, x); NUM(1, y); NUM(2, w); NUM(3, h); NUM(4, r); COLOR(5, c); area(s, &x, &y, &w, &h); box(s, x, y, w, h, r * s->k, c, c, 0); return V_NULL; }
+FN(g_grad) { SURF; NUM(0, x); NUM(1, y); NUM(2, w); NUM(3, h); NUM(4, r); COLOR(5, a); COLOR(6, b); OPTNUM(7, d, 0); area(s, &x, &y, &w, &h); box(s, x, y, w, h, r * s->k, a, b, (int)d); return V_NULL; }
+FN(g_border) { SURF; NUM(0, x); NUM(1, y); NUM(2, w); NUM(3, h); NUM(4, r); NUM(5, t); COLOR(6, c); area(s, &x, &y, &w, &h); if (w > 0 && h > 0) border(s, x, y, w, h, r * s->k, s->k < 1 ? MAXI(t * s->k, MINI(t, 1)) : t * s->k, c); return V_NULL; }
+FN(g_circle) { SURF; NUM(0, x); NUM(1, y); NUM(2, r); COLOR(3, c); x *= s->k; y *= s->k; r *= s->k; box(s, x - r, y - r, 2 * r, 2 * r, r, c, c, 0); return V_NULL; }
+FN(g_line) { SURF; NUM(0, x); NUM(1, y); NUM(2, x2); NUM(3, y2); NUM(4, w); COLOR(5, c); char t[200]; snprintf(t, sizeof t, "M%g %g L%g %g", x, y, x2, y2); fill_path(s, t, 0, 0, s->k, w * s->k, c, c, false); return V_NULL; }
+FN(g_path) { SURF; STR(0, d); NUM(1, x); NUM(2, y); NUM(3, k); COLOR(4, c); uint32_t c2 = c; if (argc > 5) { COLOR(5, q); c2 = q; } fill_path(s, d->s, x * s->k, y * s->k, k * s->k, 0, c, c2, argc > 5); return V_NULL; }
+FN(g_stroke) { SURF; STR(0, d); NUM(1, x); NUM(2, y); NUM(3, k); NUM(4, w); COLOR(5, c); fill_path(s, d->s, x * s->k, y * s->k, k * s->k, w * k * s->k, c, c, false); return V_NULL; }
+FN(g_image) { SURF; Surface *i = wv_unhandle(args[0], &K_SURFACE); if (!i) return wv_error("image: first argument must be a surface"); NUM(1, x); NUM(2, y); OPTNUM(3, w, i->lw); OPTNUM(4, h, i->lh); OPTNUM(5, a, 1); OPTNUM(6, r, 0);
+  if (i->k == s->k && s->k != 1 && w == i->lw && h == i->lh) { x = topx(x, s->k); y = topx(y, s->k); w = i->w; h = i->h; } else area(s, &x, &y, &w, &h); // same scale: copied pixel by pixel
+  image(s, i, x, y, w, h, (int)(fmax(0, fmin(1, a)) * 255 + .5), r * s->k); return V_NULL; }
+FN(g_genie) { SURF; Surface *i = wv_unhandle(args[0], &K_SURFACE); if (!i) return wv_error("genie: first argument must be a surface"); NUM(1, x); NUM(2, y); NUM(3, w); NUM(4, h); NUM(5, tx); NUM(6, ty); NUM(7, tw); NUM(8, t); float k = s->k; genie(s, i, x * k, y * k, w * k, h * k, tx * k, ty * k, tw * k, t); return V_NULL; }
+FN(g_blur) { SURF; INT(0, x); INT(1, y); INT(2, w); INT(3, h); NUM(4, r); NUM(5, c); NUM(6, t); iarea(s, &x, &y, &w, &h); if (w > 0 && h > 0) frosted(s, x, y, w, h, r * s->k, c * s->k, (uint32_t)(int64_t)t); return V_NULL; }
+FN(g_shadow) { SURF; INT(0, x); INT(1, y); INT(2, w); INT(3, h); INT(4, c); INT(5, b); NUM(6, a); OPTNUM(7, hollow, 0); if (w > 0 && h > 0 && b > 0 && b < 200 && c >= 0 && c < 200) { iarea(s, &x, &y, &w, &h); shadow(s, x, y, w, h, topx(c, s->k), MAXI(1, topx(b, s->k)), (int)(a * 255), hollow != 0); } return V_NULL; }
+FN(g_clip) { SURF; NUM(0, x); NUM(1, y); NUM(2, w); NUM(3, h); if (s->nstack == 32) return wv_error("clip nested too deeply"); s->stack[s->nstack++] = s->clip; double x1 = snap(x + w, s->k), y1 = snap(y + h, s->k); Rect r = {(int)floor(snap(x, s->k)), (int)floor(snap(y, s->k)), (int)ceil(x1), (int)ceil(y1)}; r.x0 = MAXI(r.x0, s->clip.x0); r.y0 = MAXI(r.y0, s->clip.y0); r.x1 = MAXI(r.x0, MINI(r.x1, s->clip.x1)); r.y1 = MAXI(r.y0, MINI(r.y1, s->clip.y1)); s->clip = r; return V_NULL; }
 FN(g_unclip) { SURF; if (s->nstack) s->clip = s->stack[--s->nstack]; return V_NULL; }
 FN(g_noclip) { SURF; s->nstack = 0; s->clip = (Rect){0, 0, s->w, s->h}; return V_NULL; }
-FN(g_get) { SURF; INT(0, x); INT(1, y); return V_NUM(x >= 0 && y >= 0 && x < s->w && y < s->h ? s->px[(size_t)y * s->w + x] : 0); }
-FN(g_resize) { SURF; INT(0, w); INT(1, h); if (s->borrowed) return wv_error("cannot resize the screen surface"); Surface *n = surface_new(w, h); int cw = MINI(n->w, s->w); for (int y = 0; y < MINI(n->h, s->h); y++) memcpy(n->px + (size_t)y * n->w, s->px + (size_t)y * s->w, cw * 4); int ow = s->w, oh = s->h; free(s->px); s->px = n->px; s->w = n->w; s->h = n->h; n->w = ow; n->h = oh; s->nstack = 0; s->clip = (Rect){0, 0, s->w, s->h}; n->borrowed = true; surface_free(n); return V_NULL; }
+FN(g_get) { SURF; INT(0, x); INT(1, y); x = topx(x, s->k); y = topx(y, s->k); return V_NUM(x >= 0 && y >= 0 && x < s->w && y < s->h ? s->px[(size_t)y * s->w + x] : 0); }
+FN(g_resize) { SURF; INT(0, w); INT(1, h); if (s->borrowed) return wv_error("cannot resize the screen surface"); int lw = MAXI(1, w), lh = MAXI(1, h); Surface *n = surface_new(topx(w, s->k), topx(h, s->k)); s->lw = lw; s->lh = lh; int cw = MINI(n->w, s->w); for (int y = 0; y < MINI(n->h, s->h); y++) memcpy(n->px + (size_t)y * n->w, s->px + (size_t)y * s->w, cw * 4); int ow = s->w, oh = s->h; free(s->px); s->px = n->px; s->w = n->w; s->h = n->h; n->w = ow; n->h = oh; s->nstack = 0; s->clip = (Rect){0, 0, s->w, s->h}; n->borrowed = true; surface_free(n); return V_NULL; }
 FN(g_save) { SURF; STR(0, p); uint8_t *b = malloc((size_t)s->w * s->h * 3); if (!b) return V_FALSE; for (size_t i = 0; i < (size_t)s->w * s->h; i++) { b[3 * i] = s->px[i] >> 16; b[3 * i + 1] = s->px[i] >> 8; b[3 * i + 2] = s->px[i]; } int ok = stbi_write_png(p->s, s->w, s->h, 3, b, s->w * 3); free(b); return V_BOOL(ok); }
 // ---- the picture of an X server: a file in XWD format (big-endian header) that the server draws into
 typedef struct { uint8_t *map; size_t size, off; int w, h, stride; } Shared;
@@ -320,13 +328,14 @@ FN(x_shared) {
   if (be32(m + 4) != 7 || bpp != 32 || !w || !h || w > 8192 || h > 8192 || stride < w * 4 || stride > 65536 || off & 3 || off + (uint64_t)stride * h > size) { munmap(m, size); return V_NULL; }
   Shared *s = malloc(sizeof *s); if (!s) abort(); *s = (Shared){m, size, (size_t)off, (int)w, (int)h, (int)stride}; return wv_handle(&K_SHARED, s);
 }
-FN(g_blit) { // blit(shared, sx, sy, w, h, x, y): copy without blending
+FN(g_blit) { // blit(shared, sx, sy, w, h, x, y): copy without blending; all numbers are pixels
   SURF; Shared *q = wv_unhandle(args[0], &K_SHARED); if (!q) return wv_error("blit: first argument must come from gfx.shared"); INT(1, sx); INT(2, sy); INT(3, w); INT(4, h); INT(5, x); INT(6, y);
   int64_t x0 = MAXI(x, s->clip.x0), y0 = MAXI(y, s->clip.y0), x1 = MINI((int64_t)x + w, s->clip.x1), y1 = MINI((int64_t)y + h, s->clip.y1), dx = (int64_t)sx - x, dy = (int64_t)sy - y; if (x0 + dx < 0) x0 = -dx; if (y0 + dy < 0) y0 = -dy; if (x1 + dx > q->w) x1 = q->w - dx; if (y1 + dy > q->h) y1 = q->h - dy; if (x1 <= x0) return V_NULL;
   for (int64_t r = y0; r < y1; r++) { const uint32_t *a = (const uint32_t *)(q->map + q->off + (size_t)(r + dy) * q->stride) + x0 + dx; uint32_t *d = s->px + (size_t)r * s->w + x0; for (int64_t i = 0; i < x1 - x0; i++) d[i] = a[i] | 0xff000000u; }
   return V_NULL;
 }
 FN(x_surface) { INT(0, w); INT(1, h); return wv_handle(&K_SURFACE, surface_new(w, h)); }
+FN(x_canvas) { INT(0, w); INT(1, h); OPTNUM(2, k, ui_scale); return wv_handle(&K_SURFACE, canvas_new(w, h, k < .1 || k != k ? .1f : k > 8 ? 8 : (float)k)); } // canvas(w, h, scale of the screen): drawn in units
 FN(x_load) {
   STR(0, p); size_t n; char *b = wv_readfile(p->s, &n, 48 << 20); if (!b) return V_NULL; int w, h, c; uint8_t *d = stbi_load_from_memory((uint8_t *)b, (int)n, &w, &h, &c, 4); free(b); if (!d) return V_NULL;
   if (w > 8192 || h > 8192) { stbi_image_free(d); return V_NULL; } Surface *s = surface_new(w, h); for (size_t i = 0; i < (size_t)w * h; i++) { uint8_t *q = d + 4 * i; s->px[i] = q[3] ? premul((uint32_t)q[3] << 24 | q[0] << 16 | q[1] << 8 | q[2]) : 0; } stbi_image_free(d); return wv_handle(&K_SURFACE, s);
@@ -337,6 +346,6 @@ void gfx_open(void) {
 #define M(n, f, a, b) wv_method(&K_SURFACE, n, f, a, b)
   M("w", g_w, 0, 0); M("h", g_h, 0, 0); M("clear", g_clear, 0, 0); M("fill", g_fill, 5, 5); M("rect", g_rect, 6, 6); M("grad", g_grad, 7, 8); M("border", g_border, 7, 7); M("circle", g_circle, 4, 4); M("line", g_line, 6, 6); M("path", g_path, 5, 6); M("stroke", g_stroke, 6, 6);
   M("image", g_image, 3, 7); M("blit", g_blit, 7, 7); M("genie", g_genie, 9, 9); M("blur", g_blur, 7, 7); M("shadow", g_shadow, 7, 8); M("clip", g_clip, 4, 4); M("unclip", g_unclip, 0, 0); M("noclip", g_noclip, 0, 0); M("get", g_get, 2, 2); M("resize", g_resize, 2, 2); M("save", g_save, 1, 1);
-  ObjMap *m = wv_module("gfx"); wv_def(m, "surface", x_surface, 2, 2); wv_def(m, "load", x_load, 1, 1); wv_def(m, "shared", x_shared, 1, 1); wv_def(m, "alpha", x_alpha, 2, 2); wv_def(m, "mix", x_mix, 3, 3);
+  ObjMap *m = wv_module("gfx"); wv_def(m, "surface", x_surface, 2, 2); wv_def(m, "canvas", x_canvas, 2, 3); wv_def(m, "load", x_load, 1, 1); wv_def(m, "shared", x_shared, 1, 1); wv_def(m, "alpha", x_alpha, 2, 2); wv_def(m, "mix", x_mix, 3, 3);
   text_open();
 }

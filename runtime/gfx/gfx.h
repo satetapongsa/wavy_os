@@ -3,9 +3,13 @@
 #define GFX_H
 #include "../lang/wavy.h"
 typedef struct { int x0, y0, x1, y1; } Rect;
-typedef struct Surface { int w, h; uint32_t *px; Rect clip; Rect stack[32]; int nstack; bool borrowed; } Surface;
+// k: pixels per unit of the drawing commands; lw and lh are the size in those units, w and h the size in pixels
+typedef struct Surface { int w, h; uint32_t *px; Rect clip; Rect stack[32]; int nstack; bool borrowed; float k; int lw, lh; } Surface;
+extern float ui_scale; // k of the screen and of everything made with gfx.canvas
 extern HandleKind K_SURFACE;
 Surface *surface_new(int w, int h);
+Surface *canvas_new(int w, int h, float k);
+static inline int topx(double v, float k) { return k == 1 ? (int)v : (int)__builtin_floor(v * k + .5); } // unit -> pixel; areas that touch still touch afterwards
 void surface_free(void *s);
 uint32_t premul(uint32_t c);       // 0xAARRGGBB -> premultiplied; alpha 0 means opaque
 void blend_row(uint32_t *d, const uint32_t *s, int n);

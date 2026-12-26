@@ -84,28 +84,29 @@ void draw_cell(Surface *s, int x, int y, int cw, const uint32_t *cps, int n, dou
 
 // ---------------------------------------------------------------- Wavy API
 #define FN(name) static Value name(int argc, Value *args)
+// measuring uses the size that will be on the screen, so carets and lines fit the drawn glyphs; results are in units
 static bool styleargs(int argc, Value *args, int i, double *size, int *weight) { // size, weight ("regular" 400 .. 700, or "mono"/"mono bold" as 1400/1700)
   if (!arg_num(args, i, size)) return false;
   double w = 400; if (argc > i + 1 && !IS_NULL(args[i + 1]) && !arg_num(args, i + 1, &w)) return false;
-  int m = w >= 1000; if (m) w -= 1000; int k = (int)((w - 400) / 100); *weight = m * 10 + (k < 0 ? 0 : k > 3 ? 3 : k); return true;
+  *size *= ui_scale; int m = w >= 1000; if (m) w -= 1000; int k = (int)((w - 400) / 100); *weight = m * 10 + (k < 0 ? 0 : k > 3 ? 3 : k); return true;
 }
 // g.text(x, y, text, size, color, weight = 400, align = 0): y is the vertical middle of the line
-FN(g_text) {
+FN(g_text) { // drawn in pixels: the glyphs are made for the scale of the surface, never stretched
   Surface *s = ((ObjHandle *)AS_OBJ(args[-1]))->ptr; NUM(0, x); NUM(1, y); Value sv = wv_tostr(args[2]); ObjString *t = AS_STR(sv); NUM(3, size); NUM(4, col); double wt = 400; if (argc > 5 && !IS_NULL(args[5]) && !arg_num(args, 5, &wt)) return V_NULL; OPTNUM(6, al, 0);
-  int m = wt >= 1000; if (m) wt -= 1000; int k = (int)((wt - 400) / 100), w = m * 10 + (k < 0 ? 0 : k > 3 ? 3 : k); if (al) x -= draw_text(NULL, 0, 0, t->s, t->len, size, 0, w) * (al == 1 ? .5 : 1);
-  return V_NUM(draw_text(s, x, y + size * .355, t->s, t->len, size, premul((uint32_t)(int64_t)col), w));
+  int m = wt >= 1000; if (m) wt -= 1000; int k = (int)((wt - 400) / 100), w = m * 10 + (k < 0 ? 0 : k > 3 ? 3 : k); x *= s->k; y *= s->k; size *= s->k; if (al) x -= draw_text(NULL, 0, 0, t->s, t->len, size, 0, w) * (al == 1 ? .5 : 1);
+  return V_NUM(draw_text(s, x, y + size * .355, t->s, t->len, size, premul((uint32_t)(int64_t)col), w) / s->k);
 }
-FN(x_measure) { Value v = wv_tostr(args[0]); double size; int w; if (!styleargs(argc, args, 1, &size, &w)) return V_NULL; return V_NUM(draw_text(NULL, 0, 0, AS_CSTR(v), AS_STR(v)->len, size, 0, w)); }
+FN(x_measure) { Value v = wv_tostr(args[0]); double size; int w; if (!styleargs(argc, args, 1, &size, &w)) return V_NULL; return V_NUM(draw_text(NULL, 0, 0, AS_CSTR(v), AS_STR(v)->len, size, 0, w) / ui_scale); }
 static bool combining(uint32_t c) { return c == 0xe31 || (c >= 0xe34 && c <= 0xe3a) || (c >= 0xe47 && c <= 0xe4e) || (c >= 0x300 && c < 0x370) || c == 0x200d || (c >= 0xfe00 && c <= 0xfe0f); }
 // xs(text, size, weight): list of caret x positions, one per character plus the end
 FN(x_xs) {
   STR(0, t); double size; int w; if (!styleargs(argc, args, 1, &size, &w)) return V_NULL; ObjList *o = wv_list(); if (!t->len) { wv_push_item(o, V_NUM(0)); return V_OBJ(o); }
   Line *l = shape(t->s, t->len, size, w); int k = 0; float last = 0; uint32_t c;
-  for (int i = 0; i < t->len;) { int n = utf8_decode(t->s + i, t->len - i, &c); while (k < l->n && l->p[k].cluster < i) k++; if (k < l->n && l->p[k].cluster == i && !combining(c)) last = l->p[k].x; else if (k >= l->n && !combining(c)) last = l->width; wv_push_item(o, V_NUM(last)); i += n; }
-  wv_push_item(o, V_NUM(l->width)); return V_OBJ(o);
+  for (int i = 0; i < t->len;) { int n = utf8_decode(t->s + i, t->len - i, &c); while (k < l->n && l->p[k].cluster < i) k++; if (k < l->n && l->p[k].cluster == i && !combining(c)) last = l->p[k].x; else if (k >= l->n && !combining(c)) last = l->width; wv_push_item(o, V_NUM(last / ui_scale)); i += n; }
+  wv_push_item(o, V_NUM(l->width / ui_scale)); return V_OBJ(o);
 }
 FN(x_fit) { // shorten with an ellipsis so the text fits
-  Value v = wv_tostr(args[0]); ObjString *t = AS_STR(v); NUM(1, max); double size; int w; if (!styleargs(argc, args, 2, &size, &w)) return V_NULL; if (draw_text(NULL, 0, 0, t->s, t->len, size, 0, w) <= max) return v;
+  Value v = wv_tostr(args[0]); ObjString *t = AS_STR(v); NUM(1, max); double size; int w; if (!styleargs(argc, args, 2, &size, &w)) return V_NULL; max *= ui_scale; if (draw_text(NULL, 0, 0, t->s, t->len, size, 0, w) <= max) return v;
   float room = max - draw_text(NULL, 0, 0, "…", 3, size, 0, w); Line *l = shape(t->s, t->len, size, w); int cut = 0; for (int k = 0; k < l->n; k++) { if (l->p[k].x > room) break; cut = l->p[k].cluster; }
   uint32_t c; while (cut > 0) { utf8_decode(t->s + cut, t->len - cut, &c); if (!combining(c)) break; do cut--; while (cut > 0 && (t->s[cut] & 0xc0) == 0x80); } char *b = malloc(cut + 4); if (!b) abort(); memcpy(b, t->s, cut); memcpy(b + cut, "…", 3); Value r = V_OBJ(wv_str(b, cut + 3)); free(b); return r;
 }
@@ -113,7 +114,7 @@ FN(x_fit) { // shorten with an ellipsis so the text fits
 // also break before a leading vowel (with a fifth argument: list of character positions where lines start)
 // or a consonant that starts a new cluster.
 FN(x_wrap) {
-  STR(0, t); NUM(1, max); double size; int w; if (!styleargs(argc, args, 2, &size, &w)) return V_NULL; bool starts = argc > 4 && !IS_FALSEY(args[4]); ObjList *o = wv_list(); int ls = 0;
+  STR(0, t); NUM(1, max); double size; int w; if (!styleargs(argc, args, 2, &size, &w)) return V_NULL; max *= ui_scale; bool starts = argc > 4 && !IS_FALSEY(args[4]); ObjList *o = wv_list(); int ls = 0;
 #define LINE(p, n) wv_push_item(o, starts ? V_NUM(utf8_len(t->s, (int)((p) - t->s))) : V_OBJ(wv_str(p, n)))
   for (int i = 0; i <= t->len; i++) if (i == t->len || t->s[i] == '\n') {
     int a = ls;
