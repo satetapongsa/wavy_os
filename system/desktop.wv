@@ -11,6 +11,7 @@ let tr = core.tr
 let back = null, SW = 0, SH = 0
 let wall = null, frosted = null        // wallpaper, and the blurred backdrop used by the launchpad
 let damage = []                        // [x, y, w, h] areas to repaint
+let lit = null                         // the window drawn as the front one
 let BAR = 28, TITLE = 40, RAD = 11
 let registry = {}, order = []          // installed apps by id, and their display order
 let wins = []                          // windows, bottom to top
@@ -1563,6 +1564,9 @@ fn loop() {
     if now - last < 14 and shots.len() == 0 { continue }
     run_anims(now)
     if !lock { for w in wins { if w.dirty and !w.min and !w.dead { draw_window(w) } } }
+    let f = front()   // the front window has the larger shadow
+    if f != lit { for w in [lit, f] { if w { dmg_win(w) } }
+      lit = f }
     if damage.len() > 0 { if dialog and dialog.surf { draw_dialog() }
       compose()
       if times { times.push(time.now() - now)

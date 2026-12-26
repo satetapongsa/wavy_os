@@ -19,6 +19,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versions: [S
 - Programs run on all processors except the last, which keeps the clock of the machine steady under Hyper-V
 - README and third-party list are in English and name the author
 
+### Fixed
+- Part of a window's old shadow stayed on the screen when another window came to the front
+
 ## [1.0.0] - 2026-12-26
 
 ### Added
