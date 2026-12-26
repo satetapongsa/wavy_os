@@ -114,8 +114,14 @@ static void movecursor(void) {
 // ---------------------------------------------------------------- input
 #define MAXDEV 24
 static struct { int fd; char name[24]; int xmin, xmax, ymin, ymax; bool abs; } dev[MAXDEV]; static int ndev; static double lastscan;
-static bool shiftk, ctrlk, altk, cmdk, caps, thai; static ObjList *queue; static bool moved; static double wheel, wheelx;
+static bool shiftk, ctrlk, altk, cmdk, caps, numlock = true, thai; static ObjList *queue; static bool moved; static double wheel, wheelx;
 #define BIT(a, n) (a[(n) / 8] >> ((n) % 8) & 1)
+// the lights on the keyboard; a virtual machine passes them on to the keyboard of the host
+static void lights(int fd) {
+  uint8_t b[LED_MAX / 8 + 1] = {0}; if (ioctl(fd, EVIOCGBIT(EV_LED, sizeof b), b) <= 0 || !BIT(b, LED_CAPSL)) return;
+  struct input_event e[3] = {{.type = EV_LED, .code = LED_NUML, .value = numlock}, {.type = EV_LED, .code = LED_CAPSL, .value = caps}, {.type = EV_SYN, .code = SYN_REPORT}}; if (write(fd, e, sizeof e) < 0) return;
+}
+static void alllights(void) { for (int i = 0; i < ndev; i++) lights(dev[i].fd); }
 static void scandev(void) {
   DIR *d = opendir("/dev/input"); if (!d) return;
   struct dirent *e;
@@ -123,10 +129,10 @@ static void scandev(void) {
     if (strncmp(e->d_name, "event", 5) || ndev == MAXDEV) continue;
     bool have = false; for (int i = 0; i < ndev; i++) if (!strcmp(dev[i].name, e->d_name)) have = true;
     if (have) continue;
-    char p[300]; snprintf(p, sizeof p, "/dev/input/%s", e->d_name); int fd = open(p, O_RDONLY | O_NONBLOCK | O_CLOEXEC); if (fd < 0) continue;
+    char p[300]; snprintf(p, sizeof p, "/dev/input/%s", e->d_name); int fd = open(p, O_RDWR | O_NONBLOCK | O_CLOEXEC); if (fd < 0) fd = open(p, O_RDONLY | O_NONBLOCK | O_CLOEXEC); if (fd < 0) continue;
     dev[ndev].fd = fd; snprintf(dev[ndev].name, sizeof dev[ndev].name, "%.23s", e->d_name); dev[ndev].abs = false;
     uint8_t ab[8] = {0}; struct input_absinfo ax, ay; if (ioctl(fd, EVIOCGBIT(EV_ABS, sizeof ab), ab) > 0 && BIT(ab, ABS_X) && !ioctl(fd, EVIOCGABS(ABS_X), &ax) && !ioctl(fd, EVIOCGABS(ABS_Y), &ay) && ax.maximum > ax.minimum && ay.maximum > ay.minimum) { dev[ndev].abs = true; dev[ndev].xmin = ax.minimum; dev[ndev].xmax = ax.maximum; dev[ndev].ymin = ay.minimum; dev[ndev].ymax = ay.maximum; }
-    ndev++;
+    lights(fd); ndev++;
   }
   closedir(d);
 }
@@ -137,21 +143,22 @@ static const char *th[54][2] = { // Kedmanee, by key code
   [30] = {"ฟ", "ฤ"}, {"ห", "ฆ"}, {"ก", "ฏ"}, {"ด", "โ"}, {"เ", "ฌ"}, {"้", "็"}, {"่", "๋"}, {"า", "ษ"}, {"ส", "ศ"}, {"ว", "ซ"}, {"ง", "."}, {"_", "%"},
   [43] = {"ฃ", "ฅ"}, {"ผ", "("}, {"ป", ")"}, {"แ", "ฉ"}, {"อ", "ฮ"}, {"ิ", "ฺ"}, {"ื", "์"}, {"ท", "?"}, {"ม", "ฒ"}, {"ใ", "ฬ"}, {"ฝ", "ฦ"}};
 static const struct { int code; const char *name; } named[] = {{KEY_ESC, "esc"}, {KEY_BACKSPACE, "backspace"}, {KEY_TAB, "tab"}, {KEY_ENTER, "enter"}, {KEY_KPENTER, "enter"}, {KEY_SPACE, "space"}, {KEY_UP, "up"}, {KEY_DOWN, "down"}, {KEY_LEFT, "left"}, {KEY_RIGHT, "right"}, {KEY_HOME, "home"}, {KEY_END, "end"}, {KEY_PAGEUP, "pageup"}, {KEY_PAGEDOWN, "pagedown"}, {KEY_DELETE, "delete"}, {KEY_INSERT, "insert"},
-  {KEY_LEFTSHIFT, "shift"}, {KEY_RIGHTSHIFT, "shift"}, {KEY_LEFTCTRL, "ctrl"}, {KEY_RIGHTCTRL, "ctrl"}, {KEY_LEFTALT, "alt"}, {KEY_RIGHTALT, "alt"}, {KEY_LEFTMETA, "cmd"}, {KEY_RIGHTMETA, "cmd"}, {KEY_CAPSLOCK, "capslock"}, {KEY_SYSRQ, "print"}, {KEY_MUTE, "mute"}, {KEY_VOLUMEDOWN, "volumedown"}, {KEY_VOLUMEUP, "volumeup"},
+  {KEY_LEFTSHIFT, "shift"}, {KEY_RIGHTSHIFT, "shift"}, {KEY_LEFTCTRL, "ctrl"}, {KEY_RIGHTCTRL, "ctrl"}, {KEY_LEFTALT, "alt"}, {KEY_RIGHTALT, "alt"}, {KEY_LEFTMETA, "cmd"}, {KEY_RIGHTMETA, "cmd"}, {KEY_CAPSLOCK, "capslock"}, {KEY_NUMLOCK, "numlock"}, {KEY_SYSRQ, "print"}, {KEY_MUTE, "mute"}, {KEY_VOLUMEDOWN, "volumedown"}, {KEY_VOLUMEUP, "volumeup"},
   {KEY_F1, "f1"}, {KEY_F2, "f2"}, {KEY_F3, "f3"}, {KEY_F4, "f4"}, {KEY_F5, "f5"}, {KEY_F6, "f6"}, {KEY_F7, "f7"}, {KEY_F8, "f8"}, {KEY_F9, "f9"}, {KEY_F10, "f10"}, {KEY_F11, "f11"}, {KEY_F12, "f12"}};
-static const struct { int code; const char *t; } pad[] = {{KEY_KP0, "0"}, {KEY_KP1, "1"}, {KEY_KP2, "2"}, {KEY_KP3, "3"}, {KEY_KP4, "4"}, {KEY_KP5, "5"}, {KEY_KP6, "6"}, {KEY_KP7, "7"}, {KEY_KP8, "8"}, {KEY_KP9, "9"}, {KEY_KPDOT, "."}, {KEY_KPPLUS, "+"}, {KEY_KPMINUS, "-"}, {KEY_KPASTERISK, "*"}, {KEY_KPSLASH, "/"}};
-static ObjMap *event(const char *type) { ObjMap *m = wv_map(); wv_set(m, "type", wv_cstr(type)); wv_set(m, "x", V_NUM(floor(mx))); wv_set(m, "y", V_NUM(floor(my))); wv_push_item(queue, V_OBJ(m)); return m; }
+// the number pad: what a key types, and what it does while Num Lock is off
+static const struct { int code; const char *t, *off; } pad[] = {{KEY_KP0, "0", "insert"}, {KEY_KP1, "1", "end"}, {KEY_KP2, "2", "down"}, {KEY_KP3, "3", "pagedown"}, {KEY_KP4, "4", "left"}, {KEY_KP5, "5", ""}, {KEY_KP6, "6", "right"}, {KEY_KP7, "7", "home"}, {KEY_KP8, "8", "up"}, {KEY_KP9, "9", "pageup"}, {KEY_KPDOT, ".", "delete"}, {KEY_KPPLUS, "+"}, {KEY_KPMINUS, "-"}, {KEY_KPASTERISK, "*"}, {KEY_KPSLASH, "/"}};
+static ObjMap *event(const char *type) { ObjMap *m = wv_map(); wv_set(m, "type", wv_cstr(type)); wv_set(m, "x", V_NUM(floor(mx / ui_scale))); wv_set(m, "y", V_NUM(floor(my / ui_scale))); wv_push_item(queue, V_OBJ(m)); return m; }
 static void flushmove(void) { if (moved) { moved = false; event("move"); } }
 static void mods(ObjMap *m) { wv_set(m, "shift", V_BOOL(shiftk)); wv_set(m, "ctrl", V_BOOL(ctrlk)); wv_set(m, "alt", V_BOOL(altk)); wv_set(m, "cmd", V_BOOL(cmdk)); }
 static void keyevent(int code, int val) {
   const char *name = NULL; char k[8] = {0}, txt[8] = {0};
-  switch (code) { case KEY_LEFTSHIFT: case KEY_RIGHTSHIFT: shiftk = val; break; case KEY_LEFTCTRL: case KEY_RIGHTCTRL: ctrlk = val; break; case KEY_LEFTALT: case KEY_RIGHTALT: altk = val; break; case KEY_LEFTMETA: case KEY_RIGHTMETA: cmdk = val; break; case KEY_CAPSLOCK: if (val == 1) caps = !caps; break; }
+  switch (code) { case KEY_LEFTSHIFT: case KEY_RIGHTSHIFT: shiftk = val; break; case KEY_LEFTCTRL: case KEY_RIGHTCTRL: ctrlk = val; break; case KEY_LEFTALT: case KEY_RIGHTALT: altk = val; break; case KEY_LEFTMETA: case KEY_RIGHTMETA: cmdk = val; break; case KEY_CAPSLOCK: if (val == 1) { caps = !caps; alllights(); } break; case KEY_NUMLOCK: if (val == 1) { numlock = !numlock; alllights(); } break; }
   for (size_t i = 0; i < sizeof named / sizeof *named; i++) if (named[i].code == code) name = named[i].name;
   if (code == KEY_SPACE) strcpy(txt, " ");
-  for (size_t i = 0; i < sizeof pad / sizeof *pad; i++) if (pad[i].code == code) { strcpy(k, pad[i].t); strcpy(txt, k); name = k; }
+  for (size_t i = 0; i < sizeof pad / sizeof *pad; i++) if (pad[i].code == code) { if (pad[i].off && !numlock) { if (pad[i].off[0]) name = pad[i].off; } else { strcpy(k, pad[i].t); strcpy(txt, k); name = k; } }
   if (!name && code >= 2 && code <= 53 && usl[code]) {
     k[0] = usl[code]; name = k;
-    if (thai) strcpy(txt, th[code][shiftk] ? th[code][shiftk] : ""); else { bool up = shiftk != (caps && isalpha((uint8_t)usl[code])); txt[0] = up ? usu[code] : usl[code]; }
+    if (thai) strcpy(txt, th[code][shiftk != caps] ? th[code][shiftk != caps] : ""); else { bool up = shiftk != (caps && isalpha((uint8_t)usl[code])); txt[0] = up ? usu[code] : usl[code]; }
   }
   if (!name) return;
   flushmove(); ObjMap *m = event(val ? "key" : "keyup"); wv_set(m, "key", wv_cstr(name)); mods(m); if (!val) return;
@@ -175,7 +182,7 @@ static void readdev(int i) {
 
 // ---- scripted input: one command per line on standard input
 static char hbuf[65536]; static int hlen; static double hwait;
-static int codeof(const char *n) { for (size_t i = 0; i < sizeof named / sizeof *named; i++) if (!strcmp(named[i].name, n)) return named[i].code; if (n[0] && !n[1]) for (int i = 2; i < 54; i++) if (usl[i] == n[0]) return i; return 0; }
+static int codeof(const char *n) { if (!strncmp(n, "kp", 2)) for (size_t i = 0; i < sizeof pad / sizeof *pad; i++) if (!strcmp(pad[i].t, !strcmp(n + 2, "plus") ? "+" : n + 2)) return pad[i].code; for (size_t i = 0; i < sizeof named / sizeof *named; i++) if (!strcmp(named[i].name, n)) return named[i].code; if (n[0] && !n[1]) for (int i = 2; i < 54; i++) if (usl[i] == n[0]) return i; return 0; }
 static void hcommand(char *l) {
   char a[1000] = {0}; double x = mx, y = my; int n = 0;
   if (sscanf(l, "move %lf %lf", &x, &y) == 2) { mx = x; my = y; moved = true; }
@@ -199,7 +206,9 @@ static void hread(void) {
 // ---------------------------------------------------------------- Wavy API: screen
 static void onsig(int s) { (void)s; quit = 1; }
 static void restore(void) { if (tty >= 0) { ioctl(tty, KDSKBMODE, K_UNICODE); ioctl(tty, KDSETMODE, KD_TEXT); } }
-static void newback(void) { if (IS_NULL(backv)) { back = surface_new(W, H); backv = wv_handle(&K_SURFACE, back); wv_keep(backv); } else { free(back->px); wv_bytes -= (size_t)back->w * back->h * 4; back->px = calloc((size_t)W * H, 4); if (!back->px) abort(); back->w = W; back->h = H; back->nstack = 0; back->clip = (Rect){0, 0, W, H}; wv_bytes += (size_t)W * H * 4; } }
+static int unitsof(int px) { return (int)ceil(px / ui_scale - 1e-4); }
+static void units(void) { back->k = ui_scale; back->lw = unitsof(W); back->lh = unitsof(H); }
+static void newback(void) { if (IS_NULL(backv)) { back = surface_new(W, H); backv = wv_handle(&K_SURFACE, back); wv_keep(backv); } else { free(back->px); wv_bytes -= (size_t)back->w * back->h * 4; back->px = calloc((size_t)W * H, 4); if (!back->px) abort(); back->w = W; back->h = H; back->nstack = 0; back->clip = (Rect){0, 0, W, H}; wv_bytes += (size_t)W * H * 4; } units(); }
 FN(s_open) {
   if (opened) return backv;
   const char *h = getenv("WAVY_HEADLESS"); drawcursors(); signal(SIGTERM, onsig); signal(SIGINT, onsig); signal(SIGPIPE, SIG_IGN);
@@ -215,7 +224,8 @@ FN(s_open) {
   }
   opened = true; mx = W / 2; my = H / 2; newback(); if (!headless) { showcursor(); movecursor(); } return backv;
 }
-FN(s_size) { ObjMap *m = wv_map(); wv_set(m, "w", V_NUM(W)); wv_set(m, "h", V_NUM(H)); return V_OBJ(m); }
+FN(s_size) { ObjMap *m = wv_map(); wv_set(m, "w", V_NUM(unitsof(W))); wv_set(m, "h", V_NUM(unitsof(H))); wv_set(m, "pw", V_NUM(W)); wv_set(m, "ph", V_NUM(H)); return V_OBJ(m); } // w, h in units; pw, ph in pixels
+FN(s_scale) { if (argc) { NUM(0, k); ui_scale = k < .5 || k != k ? .5f : k > 3 ? 3 : (float)k; if (back) units(); } return V_NUM(ui_scale); } // scale(k): pixels per unit for everything drawn on the screen
 FN(s_modes) { ObjList *l = wv_list(); for (int i = 0; i < nmodes; i++) { bool dup = false; for (int j = 0; j < i; j++) if (modes[j].hdisplay == modes[i].hdisplay && modes[j].vdisplay == modes[i].vdisplay) dup = true; if (dup) continue; ObjMap *m = wv_map(); wv_set(m, "w", V_NUM(modes[i].hdisplay)); wv_set(m, "h", V_NUM(modes[i].vdisplay)); wv_push_item(l, V_OBJ(m)); } return V_OBJ(l); }
 static void afterresize(void) { newback(); clampmouse(); lastx = -1000; if (!headless) { showcursor(); movecursor(); } }
 FN(s_setmode) { INT(0, w); INT(1, h); if (headless) return V_FALSE; for (int i = 0; i < nmodes; i++) if (modes[i].hdisplay == w && modes[i].vdisplay == h) { if (w == W && h == H) return V_TRUE; if (!setmode(i)) return V_FALSE; afterresize(); return V_TRUE; } return V_FALSE; }
@@ -231,7 +241,7 @@ FN(s_present) { // present([x, y, w, h, ...]): copy these areas of the back buff
   ObjList *l = AS_LIST(args[0]);
   for (int i = 0; i + 3 < l->count; i += 4) {
     int r[4]; for (int k = 0; k < 4; k++) if (!arg_int(l->v, i + k, &r[k])) return V_NULL;
-    int x1 = r[0] + r[2], y1 = r[1] + r[3]; if (r[0] < 0) r[0] = 0; if (r[1] < 0) r[1] = 0; if (x1 > W) x1 = W; if (y1 > H) y1 = H; if (r[0] >= x1 || r[1] >= y1) continue;
+    int x1 = topx(r[0] + r[2], ui_scale), y1 = topx(r[1] + r[3], ui_scale); r[0] = topx(r[0], ui_scale); r[1] = topx(r[1], ui_scale); if (r[0] < 0) r[0] = 0; if (r[1] < 0) r[1] = 0; if (x1 > W) x1 = W; if (y1 > H) y1 = H; if (r[0] >= x1 || r[1] >= y1) continue;
     copyout(r[0], r[1], x1, y1); dirty(r[0], r[1], x1, y1);
   }
   if (l->count) softcursor(true);
@@ -240,6 +250,7 @@ FN(s_present) { // present([x, y, w, h, ...]): copy these areas of the back buff
 FN(s_cursor) { STR(0, n); const char *k[5] = {"arrow", "hand", "text", "resize", "hresize"}; for (int i = 0; i < 5; i++) if (!strcmp(k[i], n->s) && i != cur) { cur = i; if (!headless) { showcursor(); movecursor(); } } return V_NULL; }
 FN(s_layout) { if (argc) { STR(0, l); thai = !strcmp(l->s, "th"); } return wv_cstr(thai ? "th" : "us"); }
 FN(s_caps) { return V_BOOL(caps); }
+FN(s_num) { return V_BOOL(numlock); }
 FN(s_poll) { // wait up to `ms` for input or program output; returns a list of events
   NUM(0, ms); queue = wv_list(); struct pollfd p[MAXDEV + 80]; int n = 0;
   if (headless) { p[n++] = (struct pollfd){0, POLLIN, 0}; hread(); if (hlen) { double left = (hwait - wv_now()) * 1000; if (left < 0) left = 0; if (left < ms) ms = left + .5; n = 0; } }
@@ -260,5 +271,5 @@ FN(s_poll) { // wait up to `ms` for input or program output; returns a list of e
 }
 void platform_open(void) {
   gfx_open(); ObjMap *m = wv_module("screen");
-  wv_def(m, "open", s_open, 0, 2); wv_def(m, "size", s_size, 0, 0); wv_def(m, "modes", s_modes, 0, 0); wv_def(m, "set_mode", s_setmode, 2, 2); wv_def(m, "follow", s_follow, 2, 2); wv_def(m, "present", s_present, 1, 1); wv_def(m, "cursor", s_cursor, 1, 1); wv_def(m, "layout", s_layout, 0, 1); wv_def(m, "caps", s_caps, 0, 0); wv_def(m, "poll", s_poll, 1, 1);
+  wv_def(m, "open", s_open, 0, 2); wv_def(m, "size", s_size, 0, 0); wv_def(m, "scale", s_scale, 0, 1); wv_def(m, "modes", s_modes, 0, 0); wv_def(m, "set_mode", s_setmode, 2, 2); wv_def(m, "follow", s_follow, 2, 2); wv_def(m, "present", s_present, 1, 1); wv_def(m, "cursor", s_cursor, 1, 1); wv_def(m, "layout", s_layout, 0, 1); wv_def(m, "caps", s_caps, 0, 0); wv_def(m, "numlock", s_num, 0, 0); wv_def(m, "poll", s_poll, 1, 1);
 }
