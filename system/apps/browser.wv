@@ -27,10 +27,14 @@ type Browser {
     self.clip = null       // the clipboard text both sides know
     self.at = [-1, -1]
     self.was = false
+    self.k = screen.scale()   // Firefox takes the size of its text when it starts
     self.shape = "arrow"
     self.begin()
   }
+  // its private screen has the pixels of the real one, while the desktop counts in units
+  fn pixels(w, h) => [max(50, round(w * screen.scale())), max(50, round(h * screen.scale()))]
   fn begin() {
+    self.k = screen.scale()
     leaving = leaving.filter(fn(j) => !j.done())
     if leaving.len() > 0 { return null }   // one browser at a time may use the profile; tick() tries again
     if !fs.exists(HOST) or !fs.exists("/usr/bin/firefox") { self.error = tr("ไม่พบตัวเบราว์เซอร์ในระบบนี้", "The browser is not installed on this system")
@@ -42,8 +46,8 @@ type Browser {
     let first = ""   // a calm new-tab page to begin with; the user may switch these on again
     if !fs.exists(PROFILE + "/prefs.js") { for k in ["showWeather", "widgets.system.enabled", "widgets.enabled", "widgets.system.crossword.enabled", "widgets.system.pictureOfTheDay.enabled", "widgets.system.clocks.enabled", "feeds.section.topstories", "feeds.system.topstories"] { first += "user_pref(\"browser.newtabpage.activity-stream.{k}\", false);\n" } }
     // the look and the language follow the system every time
-    fs.write(PROFILE + "/user.js", "user_pref(\"ui.systemUsesDarkTheme\", {core.settings.dark ? 1 : 0});\nuser_pref(\"intl.locale.requested\", \"{core.settings.lang == "th" ? "th" : "en-US"}\");\n" + first)
-    let z = screen.size(), w = max(520, self.win.w), h = max(340, self.win.h), cmd = [HOST, str(w), str(h), str(max(w, z.w)), str(max(h, z.h)), "/usr/bin/firefox", "--profile", PROFILE]
+    fs.write(PROFILE + "/user.js", "user_pref(\"ui.systemUsesDarkTheme\", {core.settings.dark ? 1 : 0});\nuser_pref(\"intl.locale.requested\", \"{core.settings.lang == "th" ? "th" : "en-US"}\");\nuser_pref(\"layout.css.devPixelsPerPx\", \"{round(self.k, 3)}\");\n" + first)
+    let z = screen.size(), q = self.pixels(max(520, self.win.w), max(340, self.win.h)), w = q[0], h = q[1], cmd = [HOST, str(w), str(h), str(max(w, z.pw)), str(max(h, z.ph)), "/usr/bin/firefox", "--profile", PROFILE]
     if self.url { cmd.push(self.url) }
     self.size = [w, h]
     self.job = sys.spawn(cmd, core.home)
@@ -94,10 +98,11 @@ type Browser {
     if !self.pic { return null }
     if !self.shown { return null }
     let g = self.win.surf
-    if x + w > self.win.w - 76 and y < 34 { self.win.dirty = true }   // the window buttons are drawn on top
+    let k = screen.scale(), x0 = floor(x / k), y0 = floor(y / k)
+    if x + w > (self.win.w - 76) * k and y < 34 * k { self.win.dirty = true }   // the window buttons are drawn on top
     g.noclip()
     g.blit(self.pic, x, y, w, h, x, y)
-    core.hooks.patch(self.win, x, y, w, h)
+    core.hooks.patch(self.win, x0, y0, ceil((x + w) / k) - x0, ceil((y + h) / k) - y0)
   }
   fn send_key(how, e) { let t = e.text ?? ""
     self.say("k {how} {e.key == " " ? "space" : e.key} {t.len() == 1 ? ord(t) : 0} {(e.shift ? 1 : 0) + (e.ctrl ? 2 : 0) + (e.alt ? 4 : 0)}") }
@@ -112,13 +117,14 @@ type Browser {
   fn draw(u) {
     let g = u.g, c = core.c, w = u.w, h = u.h, e = u.ev
     if self.pic and self.shown {
-      if w != self.size[0] or h != self.size[1] { self.size = [w, h]
-        self.say("s {w} {h}")
+      let q = self.pixels(w, h), pw = q[0], ph = q[1], k = screen.scale()
+      if pw != self.size[0] or ph != self.size[1] { self.size = q
+        self.say("s {pw} {ph}")
         self.say("all") }
       g.fill(0, 0, w, h, core.settings.dark ? 0x1c1b22 : 0xf0f0f4)
-      g.blit(self.pic, 0, 0, w, h, 0, 0)
+      g.blit(self.pic, 0, 0, pw, ph, 0, 0)
       u.cursor = self.shape
-      if e and !e.used { let x = floor(clamp(u.mx, 0, w - 1)), y = floor(clamp(u.my, 0, h - 1))
+      if e and !e.used { let x = floor(clamp((u.mx + 0.5) * k, 0, pw - 1)), y = floor(clamp((u.my + 0.5) * k, 0, ph - 1))
         if e.type == "move" or e.type == "down" or e.type == "up" { if x != self.at[0] or y != self.at[1] { self.at = [x, y]
             self.say("m {x} {y}") } }
         if e.type == "down" or e.type == "up" { self.say("b {e.button} {e.type == "down" ? 1 : 0}") }
