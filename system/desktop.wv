@@ -24,7 +24,8 @@ let clock_shown = ""
 
 // ================================================================ damage
 fn dmg(x, y, w, h) {
-  let x0 = max(0, floor(x)), y0 = max(0, floor(y)), x1 = min(SW, ceil(x + w)), y1 = min(SH, ceil(y + h))
+  let q = screen.scale() == 1 ? 0 : 1   // with a scale an edge may share a pixel with its neighbour
+  let x0 = max(0, floor(x) - q), y0 = max(0, floor(y) - q), x1 = min(SW, ceil(x + w) + q), y1 = min(SH, ceil(y + h) + q)
   if x1 <= x0 or y1 <= y0 { return null }
   for i, d in damage {   // merge when the union wastes little
     let ux = min(x0, d[0]), uy = min(y0, d[1]), uw = max(x1, d[0] + d[2]) - ux, uh = max(y1, d[1] + d[3]) - uy
@@ -72,7 +73,8 @@ type Window {
     let n = wins.len() % 7
     self.x = floor(clamp((SW - self.w) / 2 + (n - 2) * 26, 10, max(10, SW - self.w - 10)))
     self.y = floor(clamp(BAR + (SH - BAR - 90 - self.h) / 2 + (n - 2) * 22, BAR + 8, max(BAR + 8, SH - self.h - 90)))
-    self.surf = gfx.surface(self.w, self.h)
+    self.fit = 1           // windows of a fixed size are drawn smaller when the screen has no room for them
+    if app.fixed { fit_window(self) } else { self.surf = gfx.canvas(self.w, self.h) }
     self.dirty = true
     self.min = false
     self.full = null       // geometry to restore after zooming
@@ -80,6 +82,7 @@ type Window {
     self.dead = false
     self.next_tick = 0
     self.ui = uilib.UI(self)
+    self.scale = screen.scale()   // the scale of its surface
     self.lights = false    // pointer is over the traffic lights
     self.view = null
     self.arg = view_arg
@@ -88,7 +91,7 @@ type Window {
   fn redraw() { self.dirty = true }
   fn set_title(t) { if t != self.title { self.title = t
       self.dirty = true } }
-  fn menu(x, y, items) { open_menu(self.x + x, self.y + y, items) }
+  fn menu(x, y, items) { open_menu(self.x + x * self.fit, self.y + y * self.fit, items) }
   fn close() { close_window(self, true) }
   fn notify(title, text) { notify(title, text, self.app.id) }
   fn ask(title, text, buttons, done, input = null) { open_dialog({title, text, buttons, done, input, app: self.app}) }
@@ -96,6 +99,11 @@ type Window {
   fn after(ms, f) { after(ms, fn() { if !self.dead { protect(self, f) } }) }
   fn top() => TITLE
 }
+fn fit_window(w) { let a = w.app, aw = a.w ?? 760, ah = a.h ?? 500
+  w.fit = max(0.2, min(1, (SW - 20) / aw, (SH - BAR - dock_base() - 34) / ah))
+  w.w = round(aw * w.fit)
+  w.h = round(ah * w.fit)
+  w.surf = gfx.canvas(aw, ah, screen.scale() * w.fit) }
 fn app_name(app) => tr(app.name, app.name_en ?? app.name)
 fn front() {
   let i = wins.len() - 1
@@ -115,17 +123,17 @@ fn protect(w, f) {
 }
 fn draw_window(w, ev = null) {
   if w.dead or !w.view { return null }
-  let u = w.ui, focused = front() == w
+  let u = w.ui, focused = front() == w, W = w.surf.w(), H = w.surf.h()
   u.focused = focused
-  u.begin(w.surf, w.w, w.h, ev)
-  if w.app.user { w.surf.fill(0, 0, w.w, w.h, core.c.bg) }
+  u.begin(w.surf, W, H, ev)
+  if w.app.user { w.surf.fill(0, 0, W, H, core.c.bg) }
   protect(w, fn() => w.view.draw(u))
   if w.dead { return null }
   u.finish()
   w.surf.noclip()
   let g = w.surf, on = focused or w.lights, grey = core.settings.dark ? 0x565a64 : 0xcfd2d8
   for i, col in [0xfebb2e, 0x2ac840, 0xff5f57] {   // minimise, zoom, close: at the right end of the title bar
-    let cx = w.w - 60 + i * 20
+    let cx = W - 60 + i * 20
     g.circle(cx, 20, 6.5, on ? gfx.mix(col, 0x000000, 0.14) : gfx.mix(grey, 0x000000, 0.1))
     g.circle(cx, 20, 5.8, on ? col : grey)
     if w.lights { g.stroke(["M-3 0 L3 0", w.full ? "M-3 0 L3 0 M0 -3 L0 3" : "M-2.6 2.6 L2.6 -2.6 M-0.4 -2.8 L2.8 -2.8 L2.8 0.4 M0.4 2.8 L-2.8 2.8 L-2.8 -0.4", "M-2.4 -2.4 L2.4 2.4 M2.4 -2.4 L-2.4 2.4"][i], cx, 20, 1, 1.2, 0x99000000) }
@@ -153,7 +161,7 @@ fn resize_window(w, nw, nh) {
   w.dirty = true
   dmg_win(w)
 }
-fn work_area() => [0, BAR, SW, SH - BAR - (core.settings.dock_size + 24)]
+fn work_area() => [0, BAR, SW, SH - BAR - (dock_base() + 24)]
 fn zoom(w) {
   let from = [w.x, w.y, w.w, w.h], to = null
   if w.full { to = w.full
@@ -320,7 +328,7 @@ fn open_dialog(d) {
   d.lines = gfx.wrap(str(d.text ?? ""), 330, 13).slice(0, 9)
   d.w = 390
   d.h = 122 + d.lines.len() * 20 + (d.field ? 44 : 0)
-  d.surf = gfx.surface(d.w, d.h)
+  d.surf = gfx.canvas(d.w, d.h)
   d.a = 0
   dialog = d
   animate(170, fn(t) { d.a = core.ease(t)
@@ -446,12 +454,12 @@ fn lock_screen(how) {
   set_cursor("arrow")
   dmg_all()
 }
-fn lock_wall() { lock.wall = gfx.surface(SW, SH)
+fn lock_wall() { lock.wall = gfx.canvas(SW, SH)
   lock.wall.image(wall, 0, 0)
   lock.wall.blur(0, 0, SW, SH, 44, 0, 0x48101420) }
 fn unlock() {
   if !lock { return null }
-  let s = gfx.surface(SW, SH)
+  let s = gfx.canvas(SW, SH)
   s.image(back, 0, 0)
   lock = null
   idle_since = time.now()
@@ -576,8 +584,10 @@ fn dock_ids() {
   for w in wins { if !w.dead and !l.has(w.app.id) { l.push(w.app.id) } }
   return l
 }
+// the chosen size, or what fits when there are many icons
+fn dock_base() => min(core.settings.dock_size, max(20, floor((SW - 100) / (dock_ids().len() + 1)) - 7))
 fn dock_layout() {
-  let base = core.settings.dock_size, gap = 7, old = [dock.x, dock.y, dock.w, dock.h], ids = dock_ids(), items = [], x = 10
+  let base = dock_base(), gap = 7, old = [dock.x, dock.y, dock.w, dock.h], ids = dock_ids(), items = [], x = 10
   ids.push("trash")
   let n = ids.len(), full = n * (base + gap) + 26, start = (SW - full) / 2
   for i, id in ids {
@@ -596,9 +606,9 @@ fn dock_layout() {
   dock.y = SH - dock.h - 6
   if old[0] != dock.x or old[2] != dock.w { dmg(min(old[0], dock.x) - 30, dock.y - base - 34, max(old[2], dock.w) + 60, dock.h + base + 40) }
 }
-fn dmg_dock() { dmg(dock.x - 30, dock.y - core.settings.dock_size - 34, dock.w + 60, dock.h + core.settings.dock_size + 40) }
+fn dmg_dock() { dmg(dock.x - 30, dock.y - dock_base() - 34, dock.w + 60, dock.h + dock_base() + 40) }
 fn dock_at(x, y) {
-  if y < dock.y - (dock.amount > 0.1 ? core.settings.dock_size * 0.6 : 0) or x < dock.x or x > dock.x + dock.w { return null }
+  if y < dock.y - (dock.amount > 0.1 ? dock_base() * 0.6 : 0) or x < dock.x or x > dock.x + dock.w { return null }
   for it in dock.items { if x >= dock.x + it.x - 4 and x < dock.x + it.x + it.s + 4 and y >= dock.y + dock.h - 10 - it.s { return it } }
   return null
 }
@@ -681,9 +691,10 @@ fn spot_search() {
       walk(core.home, 0) }
     if hits.len() < 8 { hits.push({icon: "surf", title: tr("ค้นเว็บ “{q}”", "Search the web for “{q}”"), sub: tr("เปิดในแอปเว็บ", "Opens in Surf"), run: fn() { launch("surf", q) }}) }
   }
-  spot.hits = hits.slice(0, 8)
+  let room = clamp(floor((SH * 0.8 - 90) / 46), 1, 8)
+  spot.hits = hits.slice(0, room)
   spot.at = 0
-  spot.h = 58 + (hits.len() > 0 ? min(8, hits.len()) * 46 + 12 : 0)
+  spot.h = 58 + (hits.len() > 0 ? spot.hits.len() * 46 + 12 : 0)
   dmg_spot()
 }
 fn draw_spot(g) {
@@ -727,7 +738,7 @@ fn spot_key(e) {
 fn open_pad() {
   close_popups()
   scan_user_apps()
-  frosted = gfx.surface(SW, SH)
+  frosted = gfx.canvas(SW, SH)
   frosted.image(wall, 0, 0)
   frosted.blur(0, 0, SW, SH, 60, 0, 0x50101218)
   pad = {field: uilib.field_state(), a: 0, hot: null, closing: false}
@@ -746,7 +757,8 @@ fn close_pad(run = null) {
 fn pad_items() { let q = pad.field.text.trim().lower()
   return order.filter(fn(id) => q == "" or app_name(registry[id]).lower().has(q) or (registry[id].name_en ?? "").lower().has(q)) }
 fn pad_grid() { let cols = 7, cw = min(150, floor((SW - 80) / cols))
-  return {cols, cw, ch: 138, x: floor((SW - cols * cw) / 2), y: 150} }
+  let ch = clamp(floor((SH - 170) / max(1, ceil(pad_items().len() / cols))), 74, 138)
+  return {cols, cw, ch, x: floor((SW - cols * cw) / 2), y: SH < 600 ? 122 : 150, icon: min(84, ch - 32)} }
 fn pad_at(x, y) { let q = pad_grid(), cx = floor((x - q.x) / q.cw), cy = floor((y - q.y) / q.ch), l = pad_items(), i = cy * q.cols + cx
   return cx >= 0 and cx < q.cols and cy >= 0 and i < l.len() ? l[i] : null }
 fn draw_pad(g) {
@@ -757,12 +769,12 @@ fn draw_pad(g) {
   icons.glyph(g, "search", bx + 9, 82, 18, col)
   g.text(bx + 34, 91, pad.field.text == "" ? tr("ค้นหาแอป", "Search apps") : pad.field.text, 14, pad.field.text == "" ? gfx.alpha(0xffffff, max(0.01, 0.6 * pad.a)) : col)
   for i, id in l {
-    let cx = q.x + (i % q.cols) * q.cw + q.cw / 2, cy = q.y + floor(i / q.cols) * q.ch + 46, s = 84 * k
+    let cx = q.x + (i % q.cols) * q.cw + q.cw / 2, cy = q.y + floor(i / q.cols) * q.ch + q.icon / 2 + 4, s = q.icon * k
     cx = SW / 2 + (cx - SW / 2) * k
     cy = SH / 2 + (cy - SH / 2) * k
     if pad.hot == id { s *= 1.06 }
     g.image(icons.image(registry[id].icon_name), cx - s / 2, cy - s / 2, s, s, pad.a)
-    g.text(cx, cy + 58, gfx.fit(app_name(registry[id]), q.cw - 12, 13.5, 500), 13.5, col, 500, 1)
+    g.text(cx, cy + q.icon / 2 + 16, gfx.fit(app_name(registry[id]), q.cw - 12, 13.5, 500), 13.5, col, 500, 1)
   }
 }
 fn pad_key(e) {
@@ -822,6 +834,21 @@ fn send_volume() {   // one mixer program at a time; the last value wins
   let s = core.settings
   sound.late = false
   sound.job = sys.spawn(["amixer", "-q", "-M", "set", "Master", "{s.volume}%", s.muted or s.volume == 0 ? "mute" : "unmute"], core.home) }
+// a short note at the bottom of the screen, for keys that switch something
+let hint = null
+fn show_hint(text) { let h = {text, w: ceil(gfx.measure(text, 14, 600)) + 44}
+  if hint { dmg_hint() }
+  hint = h
+  dmg_hint()
+  after(1300, fn() { if hint == h { dmg_hint()
+      hint = null } }) }
+fn dmg_hint() { dmg(floor((SW - hint.w) / 2) - 20, SH - 192, hint.w + 40, 84) }
+fn draw_hint(g) { let x = floor((SW - hint.w) / 2), y = SH - 172
+  g.shadow(x, y + 4, hint.w, 40, 14, 16, 0.25)
+  g.blur(x, y, hint.w, 40, 24, 14, core.c.glass)
+  g.text(SW / 2, y + 20, hint.text, 14, core.c.text, 600, 1) }
+fn lock_key(k) { let on = k == "capslock" ? screen.caps() : screen.numlock()
+  show_hint((k == "capslock" ? "Caps Lock" : "Num Lock") + (on ? tr(" เปิด", " on") : tr(" ปิด", " off"))) }
 fn dmg_volume() { dmg(floor(SW / 2) - 130, SH - 190, 260, 80) }
 fn step_volume(d) { let s = core.settings
   if d == 0 { s.muted = !s.muted } else { s.volume = clamp(round((s.volume + d) / 5) * 5, 0, 100)
@@ -870,7 +897,7 @@ fn share_clipboard() { let h = host_clip
 // ================================================================ control centre
 fn open_center() { close_popups()
   center = {ui: uilib.UI(null), x: SW - 330, y: BAR + 8, w: 318, h: sound.here ? 376 : 306}
-  center.surf = gfx.surface(center.w, center.h)
+  center.surf = gfx.canvas(center.w, center.h)
   draw_center()
   dmg_center() }
 fn dmg_center() { dmg(center.x - 40, center.y - 30, center.w + 60, center.h + 90) }
@@ -993,30 +1020,40 @@ fn desk_scan() {
   if key == desk.key { return null }
   desk.key = key
   desk.items = l.slice(0, 40).map(fn(n) => core.join(dir, n))
-  dmg(SW - 420, BAR, 420, SH - BAR)
+  dmg_desk()
 }
-fn desk_rect(i) { let rows = max(1, floor((SH - BAR - 120) / 104))
-  return [SW - 108 - floor(i / rows) * 104, BAR + 16 + (i % rows) * 104, 96, 100] }
+fn dmg_desk() { dmg(0, BAR, SW, SH - BAR) }
+fn desk_rect(i) { let s = core.settings.icon_size, w = max(96, s + 24), h = s + 44, rows = max(1, floor((SH - BAR - 120) / (h + 4)))
+  return [SW - w - 12 - floor(i / rows) * (w + 8), BAR + 16 + (i % rows) * (h + 4), w, h] }
+// small, normal, large and very large: the icons on the desktop and in the dock change together
+let icon_sizes = [[44, 42, "ไอคอนเล็ก", "Small Icons"], [56, 52, "ไอคอนปกติ", "Normal Icons"], [76, 66, "ไอคอนใหญ่", "Large Icons"], [100, 80, "ไอคอนใหญ่มาก", "Very Large Icons"]]
+fn set_icons(q) { core.settings.icon_size = q[0]
+  core.settings.dock_size = q[1]
+  core.save()
+  dock_layout()
+  dmg_all() }
 fn draw_desk(g, r) {
   for i, p in desk.items { let q = desk_rect(i)
     if !meets(q, r) { continue }
-    if desk.sel == p { g.rect(q[0] + 16, q[1], 64, 64, 9, 0x40000000) }
-    file_icon(g, p, q[0] + 20, q[1] + 4, 56)
-    let t = gfx.fit(core.base_name(p), 90, 12, 500), tw = gfx.measure(t, 12, 500)
-    if desk.sel == p { g.rect(q[0] + 48 - tw / 2 - 5, q[1] + 68, tw + 10, 18, 5, core.c.accent) }
-    g.text(q[0] + 48, q[1] + 78, t, 12, 0x90000000, 500, 1)
-    g.text(q[0] + 48, q[1] + 77, t, 12, 0xffffff, 500, 1) }
+    let s = core.settings.icon_size, mid = q[0] + q[2] / 2, ty = q[1] + s + 21
+    if desk.sel == p { g.rect(mid - s / 2 - 4, q[1], s + 8, s + 8, 9, 0x40000000) }
+    file_icon(g, p, mid - s / 2, q[1] + 4, s)
+    let t = gfx.fit(core.base_name(p), q[2] - 6, 12, 500), tw = gfx.measure(t, 12, 500)
+    if desk.sel == p { g.rect(mid - tw / 2 - 5, ty - 9, tw + 10, 18, 5, core.c.accent) }
+    g.text(mid, ty + 1, t, 12, 0x90000000, 500, 1)
+    g.text(mid, ty, t, 12, 0xffffff, 500, 1) }
 }
 fn desk_at(x, y) { for i, p in desk.items { let q = desk_rect(i)
-    if x >= q[0] + 10 and x < q[0] + 86 and y >= q[1] and y < q[1] + 90 { return p } }
+    if x >= q[0] + 10 and x < q[0] + q[2] - 10 and y >= q[1] and y < q[1] + q[3] - 10 { return p } }
   return null }
 fn desk_menu(x, y) {
   let p = desk_at(x, y)
   desk.sel = p
-  dmg(SW - 420, BAR, 420, SH - BAR)
+  dmg_desk()
   if p { return open_menu(x, y, [{label: tr("เปิด", "Open"), action: fn() { open_path(p) }}, {label: tr("ย้ายไปถังขยะ", "Move to Trash"), action: fn() { move_to_trash([p]) }}]) }
+  let sizes = icon_sizes.map(fn(q) => {label: tr(q[2], q[3]), check: core.settings.icon_size == q[0], action: fn() { set_icons(q) }})
   open_menu(x, y, [{label: tr("โฟลเดอร์ใหม่", "New Folder"), action: fn() { fs.mkdir(core.join(core.home + "/Desktop", core.free_name(core.home + "/Desktop", tr("โฟลเดอร์ใหม่", "New Folder"))))
-      desk_scan() }}, {label: tr("เปิดเทอร์มินัล", "Open Terminal"), action: fn() { new_window(registry.terminal) }}, {sep: true}, {label: tr("เปลี่ยนภาพพื้นหลัง…", "Change Wallpaper…"), action: fn() { launch("settings", "wallpaper") }}])
+      desk_scan() }}, {label: tr("เปิดเทอร์มินัล", "Open Terminal"), action: fn() { new_window(registry.terminal) }}, {sep: true}].extend(sizes).extend([{sep: true}, {label: tr("เปลี่ยนภาพพื้นหลัง…", "Change Wallpaper…"), action: fn() { launch("settings", "wallpaper") }}, {label: tr("ขนาดเมนูและตัวหนังสือ…", "Menu and Text Size…"), action: fn() { launch("settings", "display") }}, {label: tr("ตั้งค่า…", "Settings…"), action: fn() { launch("settings") }}]))
 }
 // Trash keeps where each item came from so it can be put back
 fn move_to_trash(paths) {
@@ -1063,6 +1100,7 @@ fn paint(r) {
   if pad and pad.a >= 1 { draw_pad(g)
     draw_toasts(g)
     if sound.shown > 0 { draw_volume(g) }
+    if hint { draw_hint(g) }
     return null }
   let top = front(), from = 0, i = wins.len() - 1
   if !expose { while i >= 0 {   // skip everything hidden behind an opaque window
@@ -1082,6 +1120,7 @@ fn paint(r) {
   if switcher { draw_switch(g) }
   draw_toasts(g)
   if sound.shown > 0 { draw_volume(g) }
+  if hint { draw_hint(g) }
   if menu { draw_menu(g) }
   if dialog { let p = dialog_pos(), a = dialog.a, s = 0.95 + 0.05 * a
     g.fill(0, 0, SW, SH, gfx.alpha(0x000000, max(0.01, 0.26 * a)))
@@ -1098,6 +1137,7 @@ fn glass() {
   if spot { l.push(spot_box()) }
   if center { l.push([center.x, center.y, center.w, center.h]) }
   if switcher { l.push(switch_box()) }
+  if hint { l.push([floor((SW - hint.w) / 2), SH - 172, hint.w, 40]) }
   for i, t in toasts { l.push([floor(SW - 352 + t.x * 372), BAR + 12 + i * 82, 340, 70]) }
   return l
 }
@@ -1145,8 +1185,8 @@ fn edge(w, x, y) {   // which borders the pointer is on
 }
 fn send(w, e) {   // deliver an event to a window
   let u = w.ui
-  u.mx = e.x - w.x
-  u.my = e.y - w.y
+  u.mx = w.fit == 1 ? e.x - w.x : floor((e.x - w.x) / w.fit)
+  u.my = w.fit == 1 ? e.y - w.y : floor((e.y - w.y) / w.fit)
   u.clicks = mouse.clicks
   e.used = false
   draw_window(w, e)
@@ -1155,7 +1195,8 @@ fn send(w, e) {   // deliver an event to a window
 fn set_cursor(n) { if n != mouse.cursor { mouse.cursor = n
     screen.cursor(n) } }
 // which window button is at this point of the window: 0 minimise, 1 zoom, 2 close, or -1
-fn light_at(w, lx, ly) => ly >= 8 and ly < 32 and lx >= w.w - 71 and lx < w.w - 8 ? clamp(floor((lx - w.w + 70) / 20), 0, 2) : -1
+fn light_at(w, lx, ly) { let x = (lx - w.w) / w.fit, y = ly / w.fit
+  return y >= 8 and y < 32 and x >= -71 and x < -8 ? clamp(floor((x + 70) / 20), 0, 2) : -1 }
 fn on_move(e) {
   mouse.x = e.x
   mouse.y = e.y
@@ -1181,6 +1222,7 @@ fn on_move(e) {
       if g.e.has("r") { g.want[0] = max(mw, r[2] + e.x - g.sx) }
       if g.e.has("b") { g.want[1] = max(mh, min(SH - w.y - 4, r[3] + e.y - g.sy)) }
       w.full = null
+      w.big = null
       resize_window(w, floor(g.want[0]), floor(g.want[1]))
     } else if g.kind == "app" { send(w, e) }
     else if g.kind == "center" { draw_center(e)
@@ -1289,7 +1331,7 @@ fn on_down(e) {
     let p = desk_at(e.x, e.y)
     if p and mouse.clicks == 2 { open_path(p) }
     if p != desk.sel { desk.sel = p
-      dmg(SW - 420, BAR, 420, SH - BAR) }
+      dmg_desk() }
     return null
   }
   focus(w)
@@ -1301,7 +1343,7 @@ fn on_down(e) {
     return null }
   send(w, e)
   if w.dead { return null }
-  if !e.used and e.button == 0 and ly < TITLE + (w.view.drag_extra ?? 0) {
+  if !e.used and e.button == 0 and ly < (TITLE + (w.view.drag_extra ?? 0)) * w.fit {
     if mouse.clicks == 2 and !w.app.fixed { return zoom(w) }
     mouse.grab = {kind: "move", w, dx: lx, dy: ly, sx: e.x, sy: e.y, snap: null}
   } else if e.button == 0 { mouse.grab = {kind: "app", w} }
@@ -1342,6 +1384,7 @@ fn on_key(e) {
   let k = e.key, mod = e.ctrl or e.cmd
   if (k == "space" and mod) or (k == "shift" and e.alt) or (k == "alt" and e.shift) { if !e.repeat { toggle_layout() }
     return null }
+  if (k == "capslock" or k == "numlock") and !e.repeat { lock_key(k) }
   if dialog { draw_dialog(e)
     return dmg_all() }
   if k == "space" and e.alt { return spot ? close_popups() : open_spot() }
@@ -1396,7 +1439,23 @@ fn screenshot() {
 }
 
 // ================================================================ start
+// After a change of scale a window keeps its place and fits between the menu bar and the dock. What it had to give
+// up in size comes back when there is room again.
+fn settle(w, k) { let a = work_area(), big = w.big ?? [w.w, w.h]
+  w.x = floor(w.x * k)
+  w.y = floor(w.y * k)
+  w.full = null
+  if !w.app.fixed { let nw = min(big[0], a[2] - 16), nh = min(big[1], a[3] - 16)
+    w.big = nw < big[0] or nh < big[1] ? big : null
+    resize_window(w, nw, nh) }
+  w.x = clamp(w.x, 8, max(8, SW - w.w - 8))
+  w.y = clamp(w.y, BAR + 8, max(BAR + 8, a[1] + a[3] - w.h - 8)) }
+let scaled = null      // the scale everything on the screen was made for
 fn on_resize() {
+  let k = core.scale_factor(), before = scaled, rescaled = before != null and k != before
+  if k != scaled { scaled = k
+    screen.scale(k)
+    for n in icons.cache.keys() { icons.cache.remove(n) } }
   let s = screen.size()
   SW = s.w
   SH = s.h
@@ -1406,9 +1465,17 @@ fn on_resize() {
   if pad { pad = null }
   expose = null
   close_popups()
-  for w in wins { w.x = clamp(w.x, 60 - w.w, SW - 60)
+  if dialog { dialog.surf = gfx.canvas(dialog.w, dialog.h) }
+  for w in wins { if w.app.fixed { fit_window(w)
+      w.dirty = true }
+    else if w.scale != k {
+      w.scale = k
+      w.surf = gfx.canvas(w.w, w.h)
+      w.dirty = true }
+    if rescaled { settle(w, before / k) }
+    w.x = clamp(w.x, 60 - w.w, SW - 60)
     w.y = clamp(w.y, BAR, max(BAR, SH - 80))
-    if w.w > SW - 12 or w.h > SH - BAR - 12 { resize_window(w, min(w.w, SW - 12), min(w.h, SH - BAR - 12))
+    if !w.app.fixed and (w.w > SW - 12 or w.h > SH - BAR - 12) { resize_window(w, min(w.w, SW - 12), min(w.h, SH - BAR - 12))
       w.x = max(6, min(w.x, SW - w.w - 6)) } }
   dock_layout()
   desk.key = null
@@ -1418,7 +1485,16 @@ fn on_resize() {
 // part of a window changed: the app has already drawn it on the window's surface
 fn patch(w, x, y, pw, ph) { if !w.min and !lock { dmg(w.x + x, w.y + y, pw, ph) } }
 fn drag_window(w) { mouse.grab = {kind: "move", w, dx: mouse.x - w.x, dy: mouse.y - w.y, sx: mouse.x, sy: mouse.y, snap: null} }
-core.hooks.merge({patch, drag_window, zoom_window: fn(w) { zoom(w) }, account, ask, read_account, launch, notify, open_path, open_dialog, apply, move_to_trash, empty_trash, scan_user_apps, desk_scan, check_trash, set_mode: fn(w, h) { if screen.set_mode(w, h) { core.settings.mode = "{w}x{h}"
+// change the size of menus, text and windows; the setting is a percentage
+fn set_scale(p) { let old = core.scale_factor()
+  core.settings.scale = clamp(round(p), 0, 200)
+  core.save()
+  if core.scale_factor() == old { return null }
+  mouse.grab = null
+  let running = windows_of("browser").len() > 0
+  on_resize()
+  if running { notify(tr("เปิดเบราว์เซอร์ใหม่เพื่อให้ขนาดเท่ากัน", "Reopen the browser to match the new size"), tr("ตัวหนังสือในเว็บจะเปลี่ยนเมื่อเปิดครั้งถัดไป", "Its text changes the next time it opens"), "browser") } }
+core.hooks.merge({patch, set_scale, drag_window, zoom_window: fn(w) { zoom(w) }, account, ask, read_account, launch, notify, open_path, open_dialog, apply, move_to_trash, empty_trash, scan_user_apps, desk_scan, check_trash, set_mode: fn(w, h) { if screen.set_mode(w, h) { core.settings.mode = "{w}x{h}"
       core.save()
       on_resize()
       return true }

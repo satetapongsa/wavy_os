@@ -7,6 +7,7 @@ let conf_file = conf_dir + "/wavy.json"
 let settings = {
   lang: "th", dark: false, accent: 0, wallpaper: 0, dock_size: 52, magnify: true, clock24: true,
   timezone: 7, layout: "us", mode: "", picture: "", name: "Wavy", autolock: 0, match_theme: true, volume: 70, muted: false,
+  scale: 100, icon_size: 56, term_size: 13.5,
 }
 fn load() {
   let saved = json.parse(fs.read(conf_file) ?? "") ?? {}
@@ -16,6 +17,9 @@ fn load() {
   settings.accent = clamp(floor(settings.accent), 0, accents.len() - 1)
   settings.dock_size = clamp(settings.dock_size, 36, 80)
   settings.timezone = clamp(settings.timezone, -12, 14)
+  settings.scale = clamp(round(settings.scale), 0, 200)
+  settings.icon_size = clamp(settings.icon_size, 40, 112)
+  settings.term_size = clamp(settings.term_size, 7, 40)
   settings.volume = clamp(settings.volume, 0, 100)
   settings.autolock = clamp(settings.autolock, 0, 120)
 }
@@ -23,6 +27,13 @@ fn save() {
   if !fs.exists(conf_dir) { fs.mkdir(conf_dir) }
   return fs.write(conf_file, json.str(settings))
 }
+// The size of menus, text and windows. 100 is the normal size and 200 twice that. 0 is the smallest size that can
+// still be read and clicked (60% of normal), so the way back is never lost. A small screen limits the largest size.
+let floor_scale = 0.6
+fn scale_limit() { let z = screen.size()
+  return max(100, floor(min(z.pw / 720, z.ph / 440) * 100)) }
+fn scale_factor() { let p = min(settings.scale, scale_limit())
+  return p >= 100 ? p / 100 : floor_scale + (1 - floor_scale) * p / 100 }
 fn tr(th, en) => settings.lang == "th" ? th : en
 
 // ---- colours

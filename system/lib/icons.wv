@@ -110,7 +110,7 @@ let cache = {}
 fn image(name) {
   let key = name == "calendar" ? "calendar{core.local_date().day}{core.settings.lang}" : name
   if !cache.has(key) {
-    let s = gfx.surface(128, 128)
+    let s = gfx.canvas(128, 128)
     let f = apps[name] ?? custom[name] ?? apps.user
     let r = guard(500, fn() => f(s, 0, 0, 128))
     if !r.ok { s.clear()

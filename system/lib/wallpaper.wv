@@ -49,7 +49,7 @@ fn cover(g, img, w, h) {
   g.image(img, floor((w - iw) / 2), floor((h - ih) / 2), iw, ih)
 }
 fn make(w, h) {
-  let s = gfx.surface(w, h), pic = core.settings.picture == "" ? null : gfx.load(core.settings.picture)
+  let s = gfx.canvas(w, h), pic = core.settings.picture == "" ? null : gfx.load(core.settings.picture)
   if pic { cover(s, pic, w, h) } else { draw(s, w, h, core.settings.wallpaper, core.settings.dark) }
   return s
 }
