@@ -49,7 +49,7 @@ type Login {
     if n != "" { core.settings.name = n }
     core.save() }
   fn draw(g, w, h, wall, ev) {
-    let u = self.ui, c = core.c, cx = floor(w / 2), setup = self.how == "setup", low = h < 620 and !setup   // little room: no picture, and the buttons in the corner
+    let u = self.ui, c = core.c, cx = floor(w / 2), setup = self.how == "setup", low = h < (setup ? 580 : 620), corner = low or (setup and h < 690)   // little room: no picture, and the buttons in the corner
     if ev { u.mx = ev.x ?? u.mx
       u.my = ev.y ?? u.my
       ev.used = false }
@@ -60,7 +60,7 @@ type Login {
     let d = core.local_date()
     g.text(cx, h * 0.12, "{core.day_name(d.weekday)} {d.day} {core.month_name(d.month)}", 20, 0xe8ffffff, 500, 1)
     g.text(cx, h * 0.12 + 58, core.clock_text(d), 76, 0xf4ffffff, 600, 1)
-    let y = floor(setup ? max(h * 0.12 + 112, min(h * 0.36, h - 530)) : low ? h * 0.12 + 20 : max(h * 0.12 + 150, h * 0.52)), t = time.now() - self.shake, dx = t < 420 ? math.sin(t / 420 * math.pi * 6) * 9 * (1 - t / 420) : 0
+    let y = floor(low ? h * 0.12 + 20 : setup ? max(h * 0.12 + 112, min(h * 0.36, h - 530)) : max(h * 0.12 + 150, h * 0.52)), t = time.now() - self.shake, dx = t < 420 ? math.sin(t / 420 * math.pi * 6) * 9 * (1 - t / 420) : 0
     if !low { g.circle(cx, y + 40, 43, 0x66ffffff)
       g.path("O50 50 50", cx - 40, y, 0.8, 0x5ad1f5, 0x4a35c9)
       icons.logo(g, cx - 34, y + 6, 68, 0xffffff) }
@@ -95,7 +95,7 @@ type Login {
     if note != "" { let nw = gfx.measure(note, 12.5, 500) + 28
       g.rect(cx - nw / 2, y - 4, nw, 26, 13, self.error != "" ? 0xd0c9302c : 0x38000000)
       g.text(cx, y + 9, note, 12.5, 0xffffff, 500, 1) }
-    for i, q in [["refresh", tr("เริ่มใหม่", "Restart"), "reboot"], ["power", tr("ปิดเครื่อง", "Shut Down"), "poweroff"]] { let x = (low ? w - 180 : cx - 60) + i * 120, by = h - 92
+    for i, q in [["refresh", tr("เริ่มใหม่", "Restart"), "reboot"], ["power", tr("ปิดเครื่อง", "Shut Down"), "poweroff"]] { let x = (corner ? w - 180 : cx - 60) + i * 120, by = h - 92
       if u.hit(x - 40, by - 26, 80, 76) { self.act.power(q[2]) }
       g.circle(x, by, 22, u.hov ? 0x66ffffff : 0x36ffffff)
       icons.glyph(g, q[0], x - 11, by - 11, 22, 0xffffff)
