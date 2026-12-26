@@ -5,7 +5,7 @@
   </References>
   <DiskSection>
     <Info>List of the virtual disks used in the package</Info>
-    <Disk ovf:capacity="42949672960" ovf:diskId="vmdisk1" ovf:fileRef="file1" ovf:format="http://www.vmware.com/interfaces/specifications/vmdk.html#streamOptimized" vbox:uuid="c1e29502-e831-4b14-a074-9623175e865e"/>
+    <Disk ovf:capacity="32212254720" ovf:diskId="vmdisk1" ovf:fileRef="file1" ovf:format="http://www.vmware.com/interfaces/specifications/vmdk.html#streamOptimized" vbox:uuid="c1e29502-e831-4b14-a074-9623175e865e"/>
   </DiskSection>
   <NetworkSection>
     <Info>Logical networks used in the package</Info>
@@ -29,19 +29,19 @@
         <vssd:VirtualSystemType>virtualbox-2.2</vssd:VirtualSystemType>
       </System>
       <Item>
-        <rasd:Caption>1 virtual CPU</rasd:Caption>
+        <rasd:Caption>4 virtual CPUs</rasd:Caption>
         <rasd:Description>Number of virtual CPUs</rasd:Description>
         <rasd:InstanceID>1</rasd:InstanceID>
         <rasd:ResourceType>3</rasd:ResourceType>
-        <rasd:VirtualQuantity>1</rasd:VirtualQuantity>
+        <rasd:VirtualQuantity>4</rasd:VirtualQuantity>
       </Item>
       <Item>
         <rasd:AllocationUnits>MegaBytes</rasd:AllocationUnits>
-        <rasd:Caption>2048 MB of memory</rasd:Caption>
+        <rasd:Caption>4096 MB of memory</rasd:Caption>
         <rasd:Description>Memory Size</rasd:Description>
         <rasd:InstanceID>2</rasd:InstanceID>
         <rasd:ResourceType>4</rasd:ResourceType>
-        <rasd:VirtualQuantity>2048</rasd:VirtualQuantity>
+        <rasd:VirtualQuantity>4096</rasd:VirtualQuantity>
       </Item>
       <Item>
         <rasd:Address>0</rasd:Address>
@@ -88,7 +88,7 @@
     <vbox:Machine ovf:required="false" version="1.19-linux" uuid="{8dd9edf8-98a2-47e7-a38c-8c8581cfb139}" name="Wavy OS" OSType="Linux_64" snapshotFolder="Snapshots">
       <ovf:Info>Complete VirtualBox machine configuration in VirtualBox format</ovf:Info>
       <Hardware>
-        <Memory RAMSize="2048"/>
+        <Memory RAMSize="4096"/>
         <HID Pointing="USBTablet"/>
         <Boot>
           <Order position="1" device="HardDisk"/>
@@ -125,7 +125,7 @@
           </StorageController>
         </StorageControllers>
         <RTC localOrUTC="UTC"/>
-        <CPU count="1">
+        <CPU count="4">
           <HardwareVirtExLargePages enabled="true"/>
           <PAE enabled="true"/>
           <LongMode enabled="true"/>

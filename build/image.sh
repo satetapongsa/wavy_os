@@ -12,17 +12,17 @@ make_disk() {
 		TIMEOUT 0
 		LABEL wavy
 		  LINUX /wavy
-		  APPEND root=PARTUUID=57415659-02 rootfstype=ext4 rw quiet loglevel=3 consoleblank=0 vt.global_cursor_default=0 net.ifnames=0 panic=20
+		  APPEND root=PARTUUID=57415659-02 rootfstype=ext4 rw quiet loglevel=3 consoleblank=0 vt.global_cursor_default=0 net.ifnames=0 maxcpus=1 panic=20
 		LABEL text
 		  LINUX /wavy
-		  APPEND root=PARTUUID=57415659-02 rootfstype=ext4 rw consoleblank=0 panic=20 wavy.text
+		  APPEND root=PARTUUID=57415659-02 rootfstype=ext4 rw consoleblank=0 maxcpus=1 panic=20 wavy.text
 	C
 	mcopy -i $W/boot.img /bzImage ::/wavy; mcopy -i $W/boot.img $W/syslinux.cfg ::/syslinux.cfg
 	syslinux --install $W/boot.img
 	# system partition; the first start grows it to the size of the disk
 	truncate -s 3G $W/root.img
 	mke2fs -q -t ext4 -L WAVYROOT -m 1 -O ^metadata_csum_seed -E lazy_itable_init=1,lazy_journal_init=1,resize=67108864 -d $W/root $W/root.img
-	truncate -s 40G $W/disk.img
+	truncate -s 30G $W/disk.img
 	printf 'label: dos\nlabel-id: 0x57415659\nstart=2048, size=196608, type=c, bootable\nstart=198656, size=6291456, type=83\n' | sfdisk -q $W/disk.img
 	dd if=/usr/share/syslinux/mbr.bin of=$W/disk.img bs=440 count=1 conv=notrunc 2>/dev/null
 	dd if=$W/boot.img of=$W/disk.img bs=1M seek=1 conv=notrunc,sparse 2>/dev/null
@@ -48,11 +48,11 @@ make_iso() {
 		insmod all_video
 		set gfxpayload=keep
 		menuentry "Wavy OS" {
-		  linux /boot/wavy quiet loglevel=3 consoleblank=0 vt.global_cursor_default=0 net.ifnames=0 wavy.live
+		  linux /boot/wavy quiet loglevel=3 consoleblank=0 vt.global_cursor_default=0 net.ifnames=0 maxcpus=1 wavy.live
 		  initrd /boot/live.img
 		}
 		menuentry "Wavy OS (text)" {
-		  linux /boot/wavy consoleblank=0 net.ifnames=0 wavy.live wavy.text
+		  linux /boot/wavy consoleblank=0 net.ifnames=0 maxcpus=1 wavy.live wavy.text
 		  initrd /boot/live.img
 		}
 	C
