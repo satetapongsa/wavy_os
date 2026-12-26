@@ -12,6 +12,9 @@ type Settings {
     self.page = "look"
     self.interval = 2000
     self.scroll = {y: 0}
+    self.side = {y: 0}
+    self.long = {look: 312, account: 440, dock: 140, language: 150, time: 200, storage: 130, about: 500}   // heights of the pages that scroll as a whole
+    self.zoom = core.settings.scale
     self.previews = {}
     self.info = sys.info()
     self.pw = [uilib.field_state(), uilib.field_state(), uilib.field_state()]   // old, new, new again
@@ -76,7 +79,7 @@ type Settings {
     let note = self.job ? tr("กำลังวาดภาพใหม่ ใช้งานอย่างอื่นต่อได้เลย", "Drawing a new picture; you can keep working") : s.picture != "" ? tr("กำลังใช้รูป {core.base_name(s.picture)}", "Using {core.base_name(s.picture)}") : tr("เลือกฉาก แล้วสร้างภาพใหม่ที่ไม่ซ้ำใครได้", "Pick a scene, then make a picture of your own")
     u.label(x, by + 25, r - x - 150, note, 12.5, c.text2)
     if ready and scene and !self.job and u.button(r - 126, by + 10, 140, 30, tr("สร้างภาพใหม่", "New Picture"), "primary") { self.render(scene) } }
-  fn render(scene) { let d = core.home + "/Pictures", z = screen.size(), seed = floor(time.unix()) % 1000000
+  fn render(scene) { let d = core.home + "/Pictures", z = {w: screen.size().pw, h: screen.size().ph}, seed = floor(time.unix()) % 1000000
     if !fs.exists(d) { fs.mkdir(d) }
     self.scene = scene
     let to = core.join(d, core.free_name(d, "{scene.id}-{seed}.jpg"))
@@ -110,6 +113,21 @@ type Settings {
     let times = [0, 5, 15, 30], at = max(0, times.index(s.autolock) ?? 0), v = u.segments(r - 260, m - 14, 260, 28, [tr("ไม่ล็อก", "Never"), tr("5 นาที", "5 min"), tr("15 นาที", "15 min"), tr("30 นาที", "30 min")], at)
     if v != at { self.set("autolock", times[v]) }
     u.paragraph(x + 4, y + (has ? 58 : 68), w - 8, tr("เมื่อมีรหัสผ่าน คำสั่ง sudo ในเทอร์มินัลจะถามรหัสนี้ด้วย", "With a password, sudo in the terminal asks for it too"), 12.5) }
+  // The size of menus and text. It changes when the button is let go, because the slider itself moves with it.
+  fn sizes(u, y, r) { let g = u.g, c = core.c, x = 224, w = u.w - x - 24, most = core.scale_limit(), held = u.active == "scale", p = self.zoom
+    g.rect(x, y, w, 112, 10, c.card)
+    g.text(x + 16, y + 24, tr("ขนาดเมนูและตัวหนังสือ", "Menu and text size"), 13.5, c.text, 500)
+    let v = round(u.slider(x + 58, y + 42, w - 116, p / 200, "scale") * 200)
+    if v != p { p = abs(v - 100) < 4 ? 100 : v }
+    if u.icon_button(x + 14, y + 40, 28, "minus") { p = max(0, p - 10) }
+    if u.icon_button(x + w - 42, y + 40, 28, "plus") { p = min(200, p + 10) }
+    let note = p > most ? tr("จอขนาดนี้ขยายได้ถึง {most}%", "This screen can show up to {most}%") : tr("0% คือเล็กสุดที่ยังอ่านได้ 100% คือปกติ", "0% is the smallest readable size, 100% is normal")
+    u.label(x + 16, y + 90, w - 130, note, 12, p > most ? c.orange : c.text2)
+    if p != 100 and u.button(r - 84, y + 76, 84, 26, tr("ปกติ", "Normal")) { p = 100 }
+    g.text(r, y + 24, "{p}%", 15, c.accent, 700, 2)
+    self.zoom = p
+    if !held and u.active != "scale" and p != core.settings.scale { self.win.after(1, fn() { core.hooks.set_scale(p) }) }
+    return y + 122 }
   fn fact(u, y, label, value) { let m = self.line(u, y, label)
     u.g.text(u.w - 40, m, gfx.fit(value, u.w - 420, 13), 13, core.c.text2, 400, 2)
     return y + 54 }
@@ -118,7 +136,9 @@ type Settings {
     g.fill(0, 0, 200, h, c.side)
     g.fill(200, 0, w - 200, h, c.bg)
     g.fill(200, 0, 1, h, c.line)
-    for i, p in pages { let ry = 14 + i * 36, on = self.page == p[0]
+    u.scroll(self.side, 0, 0, 200, h, 20 + pages.len() * 36)
+    let title = ""
+    for i, p in pages { let ry = 14 + i * 36 - self.side.y, on = self.page == p[0]
       if u.hit(8, ry, 184, 33) { self.page = p[0]
         self.scroll.y = 0
         on = true
@@ -127,7 +147,12 @@ type Settings {
       g.rect(15, ry + 5, 23, 23, 6, p[4])
       icons.glyph(g, p[1], 18, ry + 8, 17, 0xffffff)
       g.text(46, ry + 16.5, gfx.fit(tr(p[2], p[3]), 140, 13), 13, on ? 0xffffff : c.text) 
-      if on { g.text(x, 28, tr(p[2], p[3]), 19, c.text, 700) } }
+      if on { title = tr(p[2], p[3]) } }
+    u.end_scroll(self.side)
+    g.text(x, 28, title, 19, c.text, 700)
+    let page = self.page, long = self.long[page]   // pages without a list of their own scroll as a whole
+    if long { u.scroll(self.scroll, 201, 48, w - 201, h - 48, long)
+      y -= self.scroll.y }
     match self.page {
       "look" => {
         let m = self.line(u, y, tr("โหมด", "Mode")), v = u.segments(r - 180, m - 14, 180, 28, [tr("สว่าง", "Light"), tr("มืด", "Dark")], s.dark ? 1 : 0)
@@ -152,7 +177,8 @@ type Settings {
         m = self.line(u, y + 58, tr("ขยายไอคอนเมื่อชี้", "Magnify icons on hover"))
         if u.switch(r - 40, m - 12, s.magnify) { self.set("magnify", !s.magnify) } }
       "display" => {
-        let now = screen.size(), l = screen.modes()
+        let l = screen.modes(), now = {w: screen.size().pw, h: screen.size().ph}
+        y = self.sizes(u, y, r)
         y = self.fact(u, y, tr("ความละเอียดตอนนี้", "Current resolution"), "{now.w} × {now.h}")
         if l.len() == 0 { g.text(x, y + 20, tr("จอนี้เปลี่ยนความละเอียดไม่ได้", "This display has a fixed resolution"), 13, c.text2) }
         else { u.scroll(self.scroll, x, y + 4, w - x - 14, h - y - 14, l.len() * 38 + 8)
@@ -187,13 +213,14 @@ type Settings {
         g.rect(x + 16, y + 46, max(14, (w - x - 56) * used / q.total), 14, 7, c.accent)
         g.text(x + 16, y + 78, live ? tr("กำลังรันจากแผ่น ไฟล์จะหายเมื่อปิดเครื่อง", "Running from the disc: files are lost at shutdown") : tr("ไฟล์ถูกเก็บถาวรบนดิสก์", "Files are kept on the disk"), 12.5, live ? c.orange : c.text2) }
       "about" => { let q = self.info, st = sys.stats()
-        icons.tile(g, x + (w - x - 24) / 2 - 44, 52, 88, 0x5ad1f5, 0x4a35c9)
-        icons.logo(g, x + (w - x - 24) / 2 - 38, 58, 76, 0xffffff)
-        g.text(x + (w - x - 24) / 2, 158, "Wavy OS", 24, c.text, 700, 1)
-        g.text(x + (w - x - 24) / 2, 182, tr("รุ่น 1.0 “คลื่นแรก”", "Version 1.0 “First Wave”"), 13, c.text2, 400, 1)
-        y = 204
-        for f in [[tr("แกนระบบ", "Kernel"), "Linux {q.kernel ?? "?"}"], [tr("ภาษา", "Language"), "Wavy 1.0"], [tr("หน่วยประมวลผล", "Processor"), "{q.cpu ?? "?"} ({q.cores})"], [tr("หน่วยความจำ", "Memory"), core.size_text(st.mem_total ?? 0)], [tr("จอภาพ", "Display"), "{screen.size().w} × {screen.size().h}"]] { y = self.fact(u, y, f[0], f[1]) } }
+        icons.tile(g, x + (w - x - 24) / 2 - 44, y - 10, 88, 0x5ad1f5, 0x4a35c9)
+        icons.logo(g, x + (w - x - 24) / 2 - 38, y - 4, 76, 0xffffff)
+        g.text(x + (w - x - 24) / 2, y + 96, "Wavy OS", 24, c.text, 700, 1)
+        g.text(x + (w - x - 24) / 2, y + 120, tr("รุ่น 1.0 “คลื่นแรก”", "Version 1.0 “First Wave”"), 13, c.text2, 400, 1)
+        y += 142
+        for f in [[tr("แกนระบบ", "Kernel"), "Linux {q.kernel ?? "?"}"], [tr("ภาษา", "Language"), "Wavy 1.0"], [tr("หน่วยประมวลผล", "Processor"), "{q.cpu ?? "?"} ({q.cores})"], [tr("หน่วยความจำ", "Memory"), core.size_text(st.mem_total ?? 0)], [tr("จอภาพ", "Display"), "{screen.size().pw} × {screen.size().ph}"]] { y = self.fact(u, y, f[0], f[1]) } }
     }
+    if long { u.end_scroll(self.scroll) }
   }
 }
 fn start(win, arg) => Settings(win, type_of(arg) == "string" ? arg : null)
