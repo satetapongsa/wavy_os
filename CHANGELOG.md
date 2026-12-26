@@ -14,6 +14,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versions: [S
 - Language guide in English
 
 ### Changed
+- The normal size of menus, text and icons is 25% larger
 - README and third-party list are in English and name the author
 
 ## [1.0.0] - 2026-12-26

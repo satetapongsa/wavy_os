@@ -27,13 +27,16 @@ fn save() {
   if !fs.exists(conf_dir) { fs.mkdir(conf_dir) }
   return fs.write(conf_file, json.str(settings))
 }
-// The size of menus, text and windows. 100 is the normal size and 200 twice that. 0 is the smallest size that can
-// still be read and clicked (60% of normal), so the way back is never lost. A small screen limits the largest size.
-let floor_scale = 0.6
-fn scale_limit() { let z = screen.size()
-  return max(100, floor(min(z.pw / 720, z.ph / 440) * 100)) }
-fn scale_factor() { let p = min(settings.scale, scale_limit())
-  return p >= 100 ? p / 100 : floor_scale + (1 - floor_scale) * p / 100 }
+// The size of menus, text and windows. 100 is the normal size, 1.25 pixels for each unit, and 200 twice that. 0 is the
+// smallest size that can still be read and clicked (60% of normal), so the way back is never lost. A small screen
+// limits the largest size.
+let normal_scale = 1.25, floor_scale = 0.6
+fn scale_cap() { let z = screen.size()
+  return clamp(min(z.pw / 720, z.ph / 440), 1, 3) }
+fn scale_limit() { let q = scale_cap() / normal_scale   // as a percentage
+  return floor((q >= 1 ? q : (q - floor_scale) / (1 - floor_scale)) * 100) }
+fn scale_factor() { let p = settings.scale
+  return min(scale_cap(), normal_scale * (p >= 100 ? p / 100 : floor_scale + (1 - floor_scale) * p / 100)) }
 fn tr(th, en) => settings.lang == "th" ? th : en
 
 // ---- colours
