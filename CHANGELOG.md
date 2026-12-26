@@ -5,6 +5,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versions: [S
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-26
+
 ### Added
 - Wavy programming language with Thai and English keywords, and a guide whose examples are tested
 - Desktop with windows, dock, search, menus, light and dark mode, and 13 apps
@@ -37,3 +39,6 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versions: [S
 - The desktop runs as a normal user; the root part accepts only a short list of requests
 - Passwords are stored with bcrypt, wrong tries make the next ones wait, and `sudo` asks once a password is set
 - Root login is locked and no network service listens
+
+[Unreleased]: https://github.com/satetapongsa/wavy_os/compare/v1.0.0...HEAD
+[1.0.0]: https://github.com/satetapongsa/wavy_os/releases/tag/v1.0.0
