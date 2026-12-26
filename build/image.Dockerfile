@@ -6,7 +6,7 @@ RUN apk add --no-cache gcc g++ musl-dev linux-headers make pkgconf freetype-dev 
 
 FROM tools AS runtime
 COPY runtime /src/runtime
-RUN make -s -C /src/runtime -j"$(nproc)" OUT=/tmp/b LDMODE=-static-pie LIBS=-lstdc++ all && mkdir /out && cp /tmp/b/wavy /tmp/b/wavy-session /out/ && strip /out/*
+RUN make -s -C /src/runtime -j"$(nproc)" OUT=/tmp/b LDMODE=-static-pie LIBS=-lstdc++ all && mkdir /out && cp /tmp/b/wavy /tmp/b/wavy-session /tmp/b/wavy-clock /out/ && strip /out/*
 
 FROM alpine:3.25 AS xhost
 RUN apk add --no-cache gcc musl-dev libx11-dev libxtst-dev libxdamage-dev libxfixes-dev
