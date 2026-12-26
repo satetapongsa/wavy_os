@@ -5,7 +5,7 @@ r = random.Random(int(sys.argv[1])); count = int(sys.argv[2]); w, h = 1100, 720
 apps = "files surf notes studio terminal calendar photos paint calc clock 2048 monitor settings".split()
 names = ["Files", "Surf", "Notes", "Studio", "Terminal", "Calendar", "Photos", "Paint", "Calculator", "Clock", "2048", "Monitor", "Settings"]
 keys = ("enter esc tab backspace delete up down left right home end pageup pagedown f1 f2 f3 f4 f5 f11 print ctrl+a ctrl+c ctrl+v ctrl+x ctrl+z ctrl+shift+z ctrl+n "
-        "ctrl+s ctrl+f ctrl+r ctrl+w ctrl+m ctrl+, ctrl+t ctrl+l alt+tab ctrl+space alt+space ctrl+shift+n ctrl+up ctrl+left shift+left shift+down cmd+q").split()
+        "ctrl+s ctrl+f ctrl+r ctrl+w ctrl+m ctrl+, ctrl+t ctrl+l alt+tab ctrl+space alt+space ctrl+shift+n ctrl+up ctrl+left shift+left shift+down cmd+q numlock capslock kp7 kp5 kp. kpplus ctrl+= ctrl+- ctrl+0 ctrl+kpplus shift+tab").split()
 words = ["hello", "สวัสดี", "น้ำผึ้ง", "123", "a b", "0", "{x}", "\"", "let x = 1", "กรุงเทพ", "é", "(", "ๆ", "/", "..", "echo hi", "ls"]
 print("wait 600")
 for _ in range(count):
