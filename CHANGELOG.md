@@ -20,6 +20,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versions: [S
 - README and third-party list are in English and name the author
 
 ### Fixed
+- Web pages with movement were slow: the screen driver now writes to the screen memory in larger pieces
 - Part of a window's old shadow stayed on the screen when another window came to the front
 
 ## [1.0.0] - 2026-12-26

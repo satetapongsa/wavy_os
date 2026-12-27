@@ -1,0 +1,15 @@
+The driver asks for write-combined screen memory only through MTRRs, which do nothing on a processor with PAT.
+Programs then get uncached mappings, and copying a picture to the screen takes tens of milliseconds while other
+processors are busy. Reserve the memory type as well, as the ast and mgag200 drivers do. The end of the memory
+holds the command buffers, which are mapped uncached.
+
+--- a/drivers/gpu/drm/vboxvideo/vbox_ttm.c
++++ b/drivers/gpu/drm/vboxvideo/vbox_ttm.c
+@@ -21,6 +21,7 @@
+ 	size = pci_resource_len(pdev, 0);
+ 
+ 	/* Don't fail on errors, but performance might be reduced. */
++	devm_arch_io_reserve_memtype_wc(&pdev->dev, base, vbox->available_vram_size);
+ 	devm_arch_phys_wc_add(&pdev->dev, base, size);
+ 
+ 	ret = drmm_vram_helper_init(dev, base, vbox->available_vram_size);
