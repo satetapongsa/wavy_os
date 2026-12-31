@@ -264,16 +264,18 @@ type Files {
   fn copy(cut) { core.clipboard.files = self.chosen()
     core.clipboard.cut = cut }
   // Copying, moving, packing and deleting run one after another beside the desktop, so nothing stands still
-  fn later(cmd, label, cwd = null) { self.queue.push({cmd, label, cwd})
+  fn later(cmd, label, cwd = null, made = null) { self.queue.push({cmd, label, cwd, made})
     self.total = (self.total ?? 0) + 1
     self.interval = 80
     self.win.next_tick = 0 }
   fn work() {
     if self.job { if !self.job.done() { return false }
-      if self.job.code() != 0 { core.hooks.notify(tr("ทำไม่สำเร็จ: {self.label}", "Failed: {self.label}"), self.job.read().trim().split("\n")[0], "files") }
+      if self.job.code() != 0 { core.hooks.notify(tr("ทำไม่สำเร็จ: {self.label}", "Failed: {self.label}"), self.job.code() == 82 ? tr("ไฟล์นี้ล็อกด้วยรหัสผ่าน แตกในเทอร์มินัลด้วยคำสั่ง unzip", "It is locked with a password; use unzip in the terminal") : self.job.read().trim().split("\n")[0], "files")
+        if self.made { sys.spawn(["rmdir", "--", self.made]) } }   // only goes when nothing came out
       self.job = null }
     if self.queue.len() > 0 { let q = self.queue.remove_at(0)
       self.label = q.label
+      self.made = q.made
       self.job = sys.spawn(q.cmd, q.cwd) }
     else { self.total = 0
       self.interval = 1500
@@ -309,9 +311,14 @@ type Files {
     for p in l { cmd.push("./" + core.base_name(p)) }
     self.later(cmd, tr("บีบอัด {name}", "Pack {name}"), self.path) }
   fn unpack(it) { if self.locked() { return null }
-    let d = core.join(self.path, core.free_name(self.path, it.name.sub(0, it.name.len() - it.ext.len() - 1)))
+    let label = tr("แตกไฟล์ {it.name}", "Unpack {it.name}"), base = it.name.sub(0, it.name.len() - it.ext.len() - 1), one = {gz: "gzip", xz: "xz", zst: "zstd", bz2: "bzip2"}[it.ext]
+    if one and !base.lower().ends(".tar") {   // a single file that was made smaller, not a folder
+      return self.later(["sh", "-c", "\"$1\" -dc < \"$2\" > \"$3\" || \{ rm -f -- \"$3\"; exit 1; }", "sh", one, it.path, core.join(self.path, core.free_name(self.path, base))], label) }
+    if base.lower().ends(".tar") { base = base.sub(0, base.len() - 4) }
+    let d = core.join(self.path, core.free_name(self.path, base))
     if !fs.mkdir(d) { return self.fail(tr("แตกไฟล์ไม่ได้", "Could not unpack")) }
-    self.later(it.ext == "zip" ? ["unzip", "-q", "-n", it.path, "-d", d] : ["tar", "--no-same-owner", "-xf", it.path, "-C", d], tr("แตกไฟล์ {it.name}", "Unpack {it.name}")) }
+    // the empty password makes a locked archive fail at once instead of asking on a screen nobody sees
+    self.later(it.ext == "zip" ? ["unzip", "-P", "", "-q", "-n", it.path, "-d", d] : ["tar", "--no-same-owner", "-xf", it.path, "-C", d], label, null, d) }
   fn details(p) { self.panel = true
     self.look(p) }
   fn look(p) { self.info = null

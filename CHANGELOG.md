@@ -6,7 +6,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versions: [S
 ## [Unreleased]
 
 ### Added
-- Files: the whole file system, hidden files, search through all subfolders, details with owner and rights, sorting, typed paths, ZIP and tar archives, deleting for good, and a read-only administrator view
+- Files: the whole file system, hidden files, search through all subfolders, details with owner and rights, sorting, typed paths, ZIP, tar and single compressed files, deleting for good, and a read-only administrator view
 - Wi-Fi scanner: networks around with channel, signal over time, protection and a picture of the air; a helper for Windows feeds it in VirtualBox
 - `fs.scan`, `fs.info` and `fs.chmod` in the language
 - Size of menus, text and windows for the whole system, from 0% to 200%, in Settings > Display
