@@ -1,6 +1,6 @@
 # Wavy OS: Progress
 
-> Last updated: 2026-12-26
+> Last updated: 2027-01-01
 
 **What it is:** a Linux operating system for Oracle VirtualBox whose desktop and apps are written in its own language, Wavy.
 **Author:** Satetapong Sanguansuk ([@satetapongsa](https://github.com/satetapongsa)), Thailand
@@ -35,8 +35,10 @@
 ## Health
 | Check | Status | Last run |
 |---|---|---|
-| Language tests and guide examples | pass | 2026-12-26 |
-| Random use sessions | pass | 2026-12-26 |
+| Language tests and guide examples | pass | 2027-01-01 |
+| Files, Wi-Fi scanner, administrator view, sign-in and repaint tests | pass | 2027-01-01 |
+| Random use sessions | pass | 2027-01-01 |
+| Memory used up on purpose, in VirtualBox with 2 GB | desktop stays | 2027-01-01 |
 | 30 restarts of the appliance in a row | pass | 2026-12-26 |
 | Secrets scan | clean | 2026-12-26 |
 

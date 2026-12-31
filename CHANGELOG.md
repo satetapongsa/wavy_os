@@ -22,11 +22,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versions: [S
 - Drawing is shared between processors, and only the part of a window that changed is painted again
 - Copying and moving files no longer stops the desktop
 - The browser uses more memory for pages when the machine has more than 7 GB
-- When memory runs out, a program ends and the desktop stays
 - Programs run on all processors except the last, which keeps the clock of the machine steady under Hyper-V
 - README and third-party list are in English and name the author
 
 ### Fixed
+- The whole system stopped answering when memory was full; now the largest program ends and the desktop stays
+- The picture could stay skewed after the size of the VirtualBox window changed
 - Web pages with movement were slow: the screen driver now writes to the screen memory in larger pieces
 - Part of a window's old shadow stayed on the screen when another window came to the front
 
