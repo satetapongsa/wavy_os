@@ -7,7 +7,7 @@ let conf_file = conf_dir + "/wavy.json"
 let settings = {
   lang: "th", dark: false, accent: 0, wallpaper: 0, dock_size: 52, magnify: true, clock24: true,
   timezone: 7, layout: "us", mode: "", picture: "", name: "Wavy", autolock: 0, match_theme: true, volume: 70, muted: false,
-  scale: 100, icon_size: 56, term_size: 13.5,
+  scale: 100, icon_size: 56, term_size: 13.5, show_hidden: false,
 }
 fn load() {
   let saved = json.parse(fs.read(conf_file) ?? "") ?? {}
