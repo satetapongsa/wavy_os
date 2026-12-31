@@ -32,7 +32,7 @@ Surface *surface_new(int w, int h) {
 }
 float ui_scale = 1;
 Surface *canvas_new(int w, int h, float k) { Surface *s = surface_new(topx(w, k), topx(h, k)); s->k = k; s->lw = w; s->lh = h; return s; }
-void surface_free(void *p) { Surface *s = p; if (!s->borrowed) free(s->px); wv_bytes -= (size_t)s->w * s->h * 4; free(s); }
+void surface_free(void *p) { Surface *s = p; free(s->seen); if (!s->borrowed) free(s->px); wv_bytes -= (size_t)s->w * s->h * 4; free(s); }
 uint32_t premul(uint32_t c) { uint32_t a = c >> 24; if (!a) return c | 0xff000000; if (a == 255) return c; return (mul255(c | 0xff000000, a) & 0xffffff) | a << 24; }
 
 void fill_row(uint32_t *d, uint32_t c, int n) {
@@ -52,6 +52,14 @@ static void copy_row(uint32_t *d, const uint32_t *s, int n) { // skips the maths
 }
 static bool clipbox(Surface *s, int *x0, int *y0, int *x1, int *y1) {
   *x0 = MAXI(*x0, s->clip.x0); *y0 = MAXI(*y0, s->clip.y0); *x1 = MINI(*x1, s->clip.x1); *y1 = MINI(*y1, s->clip.y1); return *x0 < *x1 && *y0 < *y1;
+}
+// Large work is cut into bands of rows; each band draws through a clip of its own
+typedef struct { Surface *s; int y0, y1, n; void (*f)(Surface *, const void *); const void *arg; } Bands;
+static void band(int i, void *p) { const Bands *b = p; Surface t = *b->s; t.clip.y0 = b->y0 + (int)((int64_t)(b->y1 - b->y0) * i / b->n); t.clip.y1 = b->y0 + (int)((int64_t)(b->y1 - b->y0) * (i + 1) / b->n); b->f(&t, b->arg); }
+static void bands(Surface *s, int x0, int y0, int x1, int y1, void (*f)(Surface *, const void *), const void *arg) {
+  if (!clipbox(s, &x0, &y0, &x1, &y1)) return;
+  if ((int64_t)(x1 - x0) * (y1 - y0) < 60000 || y1 - y0 < 16 || pool_size() < 2) { f(s, arg); return; }
+  Bands b = {s, y0, y1, pool_size() * 2, f, arg}; pool_run(b.n, band, &b);
 }
 void fill_rect(Surface *s, int x, int y, int w, int h, uint32_t c) {
   int x1 = x + w, y1 = y + h; if (!clipbox(s, &x, &y, &x1, &y1)) return;
@@ -206,8 +214,9 @@ static void scale_row(uint32_t *o, const Surface *s, int64_t u, int64_t step, in
     o[i] = ia ? c + mul255(o[i], ia) : c;
   }
 }
-static void image(Surface *d, const Surface *s, float x, float y, float w, float h, int alpha, float rad) {
-  if (w < .5f || h < .5f || alpha <= 0) return;
+typedef struct { const Surface *s; float x, y, w, h; int alpha; float rad; } Picture;
+static void image_band(Surface *d, const void *arg) {
+  const Picture *q = arg; const Surface *s = q->s; float x = q->x, y = q->y, w = q->w, h = q->h, rad = q->rad; int alpha = q->alpha;
   bool same = w == s->w && h == s->h && x == floorf(x) && y == floorf(y);
   int x0 = (int)floorf(x + .01f), y0 = (int)floorf(y + .01f), x1 = (int)ceilf(x + w - .01f), y1 = (int)ceilf(y + h - .01f), bx = x0, by = y0; if (!clipbox(d, &x0, &y0, &x1, &y1)) return;
   if (same && rad <= 0) { for (int j = y0; j < y1; j++) { uint32_t *o = d->px + (size_t)j * d->w + x0; const uint32_t *i = s->px + (size_t)(j - by) * s->w + x0 - bx; if (alpha >= 255) copy_row(o, i, x1 - x0); else for (int k = 0; k < x1 - x0; k++) o[k] = over(o[k], mul255(i[k], alpha)); } return; }
@@ -221,7 +230,6 @@ static void image(Surface *d, const Surface *s, float x, float y, float w, float
     }
     return;
   }
-  Surface *mip = NULL; while (w * 2 <= s->w && h * 2 <= s->h && s->w > 1 && s->h > 1) { Surface *n = half(s); if (mip) surface_free(mip); s = mip = n; }
   int sx = (int)(s->w * 65536.f / w), sy = (int)(s->h * 65536.f / h);
   for (int j = y0; j < y1; j++) {
     int fy = (int)((j + .5f - y) * sy) - 32768; uint32_t *o = d->px + (size_t)j * d->w; bool cor = rad > 0 && (j < y + rad + 1 || j > y + h - rad - 1);
@@ -231,6 +239,12 @@ static void image(Surface *d, const Surface *s, float x, float y, float w, float
     scale_row(o + l, s, (int64_t)((l + .5f - x) * sx) - 32768, sx, fy, r - l, alpha);
     for (int i = r; i < x1; i++) SOFT(i);
   }
+}
+static void image(Surface *d, const Surface *s, float x, float y, float w, float h, int alpha, float rad) {
+  if (w < .5f || h < .5f || alpha <= 0) return;
+  int x0 = (int)floorf(x + .01f), y0 = (int)floorf(y + .01f), x1 = (int)ceilf(x + w - .01f), y1 = (int)ceilf(y + h - .01f), a = x0, b = y0, e = x1, f = y1; if (!clipbox(d, &a, &b, &e, &f)) return;
+  Surface *mip = NULL; while (w * 2 <= s->w && h * 2 <= s->h && s->w > 1 && s->h > 1) { Surface *n = half(s); if (mip) surface_free(mip); s = mip = n; }
+  Picture q = {s, x, y, w, h, alpha, rad}; bands(d, x0, y0, x1, y1, image_band, &q);
   if (mip) surface_free(mip);
 }
 // Window sliding into the dock: rows pinch toward (tx, ty) as t goes 0 -> 1.
@@ -257,6 +271,13 @@ static void blur1(const uint32_t *in, uint32_t *out, int w, int h, int r) { // b
     for (int x = 0; x < w; x++) { out[(size_t)x * h + y] = 0xff000000 | MINI(255, R * k >> 16) << 16 | MINI(255, G * k >> 16) << 8 | MINI(255, B * k >> 16); uint32_t p = AT(x + r + 1), q = AT(x - r); R += (p >> 16 & 255) - (q >> 16 & 255); G += (p >> 8 & 255) - (q >> 8 & 255); B += (p & 255) - (q & 255); }
   }
 }
+typedef struct { const Surface *t; int x, y, w, h, x0, y0, x1, y1, q; float corner; } Glass; // the small blurred picture, and where it goes
+static void glass_band(Surface *s, const void *arg) {
+  const Glass *g = arg; int x = g->x, y = g->y, w = g->w, h = g->h, x0 = g->x0, y0 = g->y0, q = g->q; float corner = g->corner;
+  int cx0 = x0, cy0 = y0, cx1 = g->x1, cy1 = g->y1; if (!clipbox(s, &cx0, &cy0, &cx1, &cy1)) return;
+  for (int j = cy0; j < cy1; j++) { uint32_t *o = s->px + (size_t)j * s->w; int fy = ((j - y0) * 65536 + 32768) / q - 32768; bool cor = corner > 0 && (j < y + corner + 1 || j > y + h - corner - 1);
+    for (int i = cx0; i < cx1; i++) { uint32_t p = bilin(g->t, ((i - x0) * 65536 + 32768) / q - 32768, fy); if (cor && (i < x + corner + 1 || i > x + w - corner - 1)) { float c = boxcov(i + .5f, j + .5f, x, y, w, h, corner); o[i] = lerpc(o[i], p, c); } else o[i] = p; } }
+}
 static void frosted(Surface *s, int x, int y, int w, int h, float radius, float corner, uint32_t tint) { // blur what is underneath, then tint it
   int x0 = MAXI(x, 0), y0 = MAXI(y, 0), x1 = MINI(x + w, s->w), y1 = MINI(y + h, s->h); if (x1 - x0 < 1 || y1 - y0 < 1) return;
   if (x0 >= s->clip.x1 || x1 <= s->clip.x0 || y0 >= s->clip.y1 || y1 <= s->clip.y0) return;
@@ -268,11 +289,17 @@ static void frosted(Surface *s, int x, int y, int w, int h, float radius, float 
     R = l + (R - l) * 7 / 5; G = l + (G - l) * 7 / 5; B = l + (B - l) * 7 / 5;
 #define C8(v) (uint32_t)((v) < 0 ? 0 : (v) > 255 ? 255 : (v))
     a[i] = over(0xff000000 | C8(R) << 16 | C8(G) << 8 | C8(B), tc); }
-  int cx0 = x0, cy0 = y0, cx1 = x1, cy1 = y1; if (!clipbox(s, &cx0, &cy0, &cx1, &cy1)) return;
-  for (int j = cy0; j < cy1; j++) { uint32_t *o = s->px + (size_t)j * s->w; int fy = ((j - y0) * 65536 + 32768) / q - 32768; bool cor = corner > 0 && (j < y + corner + 1 || j > y + h - corner - 1);
-    for (int i = cx0; i < cx1; i++) { uint32_t p = bilin(&t, ((i - x0) * 65536 + 32768) / q - 32768, fy); if (cor && (i < x + corner + 1 || i > x + w - corner - 1)) { float c = boxcov(i + .5f, j + .5f, x, y, w, h, corner); o[i] = lerpc(o[i], p, c); } else o[i] = p; } }
+  Glass g = {&t, x, y, w, h, x0, y0, x1, y1, q, corner}; bands(s, x0, y0, x1, y1, glass_band, &g);
 }
 static struct { int corner, blur, n; uint8_t *m; } shades[8]; static int nshade;
+typedef struct { const uint8_t *m; int x, y, w, h, corner, blur, alpha, n; bool hollow; } Shade;
+static void shadow_band(Surface *s, const void *arg) {
+  const Shade *q = arg; const uint8_t *m = q->m; int x = q->x, y = q->y, w = q->w, h = q->h, corner = q->corner, blur = q->blur, alpha = q->alpha, n = q->n; bool hollow = q->hollow;
+  int X = x - blur, Y = y - blur, W = w + 2 * blur, H = h + 2 * blur, x0 = X, y0 = Y, x1 = X + W, y1 = Y + H; if (!clipbox(s, &x0, &y0, &x1, &y1)) return;
+  int hx0 = x + corner, hx1 = x + w - corner, hy0 = y + corner - blur / 2, hy1 = y + h - corner - blur / 2; // the window itself hides this part
+  for (int j = y0; j < y1; j++) { int v = MINI(MINI(j - Y, Y + H - 1 - j), n - 1); const uint8_t *r = m + (size_t)v * n; uint32_t *o = s->px + (size_t)j * s->w; bool skip = hollow && j > hy0 && j < hy1;
+    for (int i = x0; i < x1; i++) { if (skip && i == MAXI(x0, hx0) && hx1 > i) { i = MINI(hx1, x1); if (i >= x1) break; } int u = MINI(MINI(i - X, X + W - 1 - i), n - 1); uint32_t a = r[u] * alpha / 255; if (a) { uint32_t p = o[i]; o[i] = mul255(p, 255 - a) + (a << 24); } } }
+}
 static void shadow(Surface *s, int x, int y, int w, int h, int corner, int blur, int alpha, bool hollow) {
   // one corner of the shadow is rendered once, then mirrored and stretched
   int n = corner + blur * 2 + 1, k; for (k = 0; k < 8; k++) if (shades[k].m && shades[k].corner == corner && shades[k].blur == blur) break;
@@ -280,10 +307,7 @@ static void shadow(Surface *s, int x, int y, int w, int h, int corner, int blur,
     k = nshade++ % 8; free(shades[k].m); shades[k].m = malloc((size_t)n * n); if (!shades[k].m) abort(); shades[k].corner = corner; shades[k].blur = blur; shades[k].n = n;
     for (int j = 0; j < n; j++) for (int i = 0; i < n; i++) { float dx = i < blur + corner ? blur + corner - i - .5f : 0, dy = j < blur + corner ? blur + corner - j - .5f : 0, d = sqrtf(dx * dx + dy * dy) - corner; float t = (d + blur) / (2.f * blur); t = 1 - fmaxf(0, fminf(1, t)); shades[k].m[j * n + i] = (uint8_t)(t * t * t * (t * (t * 6 - 15) + 10) * 255 + .5f); }
   }
-  const uint8_t *m = shades[k].m; int X = x - blur, Y = y - blur, W = w + 2 * blur, H = h + 2 * blur, x0 = X, y0 = Y, x1 = X + W, y1 = Y + H; if (!clipbox(s, &x0, &y0, &x1, &y1)) return;
-  int hx0 = x + corner, hx1 = x + w - corner, hy0 = y + corner - blur / 2, hy1 = y + h - corner - blur / 2; // the window itself hides this part
-  for (int j = y0; j < y1; j++) { int v = MINI(MINI(j - Y, Y + H - 1 - j), n - 1); const uint8_t *r = m + (size_t)v * n; uint32_t *o = s->px + (size_t)j * s->w; bool skip = hollow && j > hy0 && j < hy1;
-    for (int i = x0; i < x1; i++) { if (skip && i == MAXI(x0, hx0) && hx1 > i) { i = MINI(hx1, x1); if (i >= x1) break; } int u = MINI(MINI(i - X, X + W - 1 - i), n - 1); uint32_t a = r[u] * alpha / 255; if (a) { uint32_t p = o[i]; o[i] = mul255(p, 255 - a) + (a << 24); } } }
+  Shade q = {shades[k].m, x, y, w, h, corner, blur, alpha, n, hollow}; bands(s, x - blur, y - blur, x + w + blur, y + h + blur, shadow_band, &q);
 }
 
 // ---------------------------------------------------------------- Wavy API
@@ -315,8 +339,28 @@ FN(g_clip) { SURF; NUM(0, x); NUM(1, y); NUM(2, w); NUM(3, h); if (s->nstack == 
 FN(g_unclip) { SURF; if (s->nstack) s->clip = s->stack[--s->nstack]; return V_NULL; }
 FN(g_noclip) { SURF; s->nstack = 0; s->clip = (Rect){0, 0, s->w, s->h}; return V_NULL; }
 FN(g_get) { SURF; INT(0, x); INT(1, y); x = topx(x, s->k); y = topx(y, s->k); return V_NUM(x >= 0 && y >= 0 && x < s->w && y < s->h ? s->px[(size_t)y * s->w + x] : 0); }
-FN(g_resize) { SURF; INT(0, w); INT(1, h); if (s->borrowed) return wv_error("cannot resize the screen surface"); int lw = MAXI(1, w), lh = MAXI(1, h); Surface *n = surface_new(topx(w, s->k), topx(h, s->k)); s->lw = lw; s->lh = lh; int cw = MINI(n->w, s->w); for (int y = 0; y < MINI(n->h, s->h); y++) memcpy(n->px + (size_t)y * n->w, s->px + (size_t)y * s->w, cw * 4); int ow = s->w, oh = s->h; free(s->px); s->px = n->px; s->w = n->w; s->h = n->h; n->w = ow; n->h = oh; s->nstack = 0; s->clip = (Rect){0, 0, s->w, s->h}; n->borrowed = true; surface_free(n); return V_NULL; }
+FN(g_resize) { SURF; INT(0, w); INT(1, h); if (s->borrowed) return wv_error("cannot resize the screen surface"); int lw = MAXI(1, w), lh = MAXI(1, h); Surface *n = surface_new(topx(w, s->k), topx(h, s->k)); s->lw = lw; s->lh = lh; int cw = MINI(n->w, s->w); for (int y = 0; y < MINI(n->h, s->h); y++) memcpy(n->px + (size_t)y * n->w, s->px + (size_t)y * s->w, cw * 4); int ow = s->w, oh = s->h; free(s->seen); s->seen = NULL; free(s->px); s->px = n->px; s->w = n->w; s->h = n->h; n->w = ow; n->h = oh; s->nstack = 0; s->clip = (Rect){0, 0, s->w, s->h}; n->borrowed = true; surface_free(n); return V_NULL; }
 FN(g_save) { SURF; STR(0, p); uint8_t *b = malloc((size_t)s->w * s->h * 3); if (!b) return V_FALSE; for (size_t i = 0; i < (size_t)s->w * s->h; i++) { b[3 * i] = s->px[i] >> 16; b[3 * i + 1] = s->px[i] >> 8; b[3 * i + 2] = s->px[i]; } int ok = stbi_write_png(p->s, s->w, s->h, 3, b, s->w * 3); free(b); return V_BOOL(ok); }
+// changed(): the part of the picture that differs from the last call, as [x, y, w, h] in units, or null when nothing does.
+// Every tile is remembered as one 64-bit number, so a window that draws itself again costs the screen only what moved.
+#define TW 64
+#define TH 16
+typedef struct { const Surface *s; int cols, rows; uint64_t *now; } Tiles;
+static void tile_row(int j, void *p) {
+  const Tiles *t = p; const Surface *s = t->s;
+  for (int i = 0; i < t->cols; i++) { int x0 = i * TW, n = MINI(TW, s->w - x0); uint64_t a = 0x9e3779b97f4a7c15u + n, b = 0xc2b2ae3d27d4eb4fu;
+    for (int y = j * TH; y < MINI(s->h, (j + 1) * TH); y++) { const uint32_t *r = s->px + (size_t)y * s->w + x0; int k = 0; for (; k + 4 <= n; k += 4) { uint64_t u, v; memcpy(&u, r + k, 8); memcpy(&v, r + k + 2, 8); a = (a ^ u) * 0x9fb21c651e98df25u; a ^= a >> 32; b = (b ^ v) * 0xd6e8feb86659fd93u; b ^= b >> 32; } for (; k < n; k++) { a = (a ^ r[k]) * 0x9fb21c651e98df25u; a ^= a >> 32; } }
+    t->now[(size_t)j * t->cols + i] = (a ^ (b << 17 | b >> 47)) * 0x9e3779b97f4a7c15u; }
+}
+FN(g_changed) {
+  SURF; Tiles t = {s, (s->w + TW - 1) / TW, (s->h + TH - 1) / TH, NULL}; size_t n = (size_t)t.cols * t.rows; t.now = malloc(n * 8); if (!t.now) abort();
+  if ((int64_t)s->w * s->h > 200000) pool_run(t.rows, tile_row, &t); else for (int j = 0; j < t.rows; j++) tile_row(j, &t);
+  int x0 = t.cols, y0 = t.rows, x1 = -1, y1 = -1; if (!s->seen) { x0 = y0 = 0; x1 = t.cols - 1; y1 = t.rows - 1; }
+  else for (int j = 0; j < t.rows; j++) for (int i = 0; i < t.cols; i++) if (s->seen[(size_t)j * t.cols + i] != t.now[(size_t)j * t.cols + i]) { x0 = MINI(x0, i); x1 = MAXI(x1, i); y0 = MINI(y0, j); y1 = j; }
+  free(s->seen); s->seen = t.now; if (x1 < 0) return V_NULL;
+  int l = (int)floorf(x0 * TW / s->k), u = (int)floorf(y0 * TH / s->k), r = MINI(s->lw, (int)ceilf((x1 + 1) * TW / s->k)), d = MINI(s->lh, (int)ceilf((y1 + 1) * TH / s->k));
+  ObjList *o = wv_list(); wv_push_item(o, V_NUM(l)); wv_push_item(o, V_NUM(u)); wv_push_item(o, V_NUM(r - l)); wv_push_item(o, V_NUM(d - u)); return V_OBJ(o);
+}
 // ---- the picture of an X server: a file in XWD format (big-endian header) that the server draws into
 typedef struct { uint8_t *map; size_t size, off; int w, h, stride; } Shared;
 static void shared_free(void *p) { Shared *s = p; munmap(s->map, s->size); free(s); }
@@ -345,7 +389,7 @@ FN(x_mix) { NUM(0, a); NUM(1, b); NUM(2, t); uint32_t x = (uint32_t)(int64_t)a, 
 void gfx_open(void) {
 #define M(n, f, a, b) wv_method(&K_SURFACE, n, f, a, b)
   M("w", g_w, 0, 0); M("h", g_h, 0, 0); M("clear", g_clear, 0, 0); M("fill", g_fill, 5, 5); M("rect", g_rect, 6, 6); M("grad", g_grad, 7, 8); M("border", g_border, 7, 7); M("circle", g_circle, 4, 4); M("line", g_line, 6, 6); M("path", g_path, 5, 6); M("stroke", g_stroke, 6, 6);
-  M("image", g_image, 3, 7); M("blit", g_blit, 7, 7); M("genie", g_genie, 9, 9); M("blur", g_blur, 7, 7); M("shadow", g_shadow, 7, 8); M("clip", g_clip, 4, 4); M("unclip", g_unclip, 0, 0); M("noclip", g_noclip, 0, 0); M("get", g_get, 2, 2); M("resize", g_resize, 2, 2); M("save", g_save, 1, 1);
+  M("image", g_image, 3, 7); M("blit", g_blit, 7, 7); M("genie", g_genie, 9, 9); M("blur", g_blur, 7, 7); M("shadow", g_shadow, 7, 8); M("clip", g_clip, 4, 4); M("unclip", g_unclip, 0, 0); M("noclip", g_noclip, 0, 0); M("get", g_get, 2, 2); M("resize", g_resize, 2, 2); M("save", g_save, 1, 1); M("changed", g_changed, 0, 0);
   ObjMap *m = wv_module("gfx"); wv_def(m, "surface", x_surface, 2, 2); wv_def(m, "canvas", x_canvas, 2, 3); wv_def(m, "load", x_load, 1, 1); wv_def(m, "shared", x_shared, 1, 1); wv_def(m, "alpha", x_alpha, 2, 2); wv_def(m, "mix", x_mix, 3, 3);
   text_open();
 }

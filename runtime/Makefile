@@ -9,7 +9,7 @@ LDMODE ?= -pie
 PKG = pkg-config $(if $(findstring static,$(LDMODE)),--static)
 OBJ = $(SRC:%.c=$(OUT)/%.o)
 $(OUT)/wavy: $(OBJ)
-	$(CC) $(LDMODE) -Wl,-z,relro,-z,now -o $@ $(OBJ) $(shell $(PKG) --libs freetype2 harfbuzz) $(LIBS) -lm
+	$(CC) $(LDMODE) -Wl,-z,relro,-z,now -o $@ $(OBJ) $(shell $(PKG) --libs freetype2 harfbuzz) $(LIBS) -lm -lpthread
 $(OUT)/wavy-session: session.c wifi.c wifi.h
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -static-pie -Wl,-z,relro,-z,now -o $@ session.c wifi.c
