@@ -19,12 +19,15 @@
 - [x] Sound, shared clipboard, compressed memory (2026-12-26)
 - [x] Size of menus and text from 0% to 200%, terminal zoom, icon sizes, Num Lock and Caps Lock (2026-12-26)
 - [x] Several processors without pauses under Hyper-V (2026-12-26)
+- [x] Files with the whole file system, hidden files, deep search, rights and administrator view (2026-12-31)
+- [x] Wi-Fi scanner with a helper for Windows (2026-12-31)
+- [x] Smoother drawing, and 10 GB of memory (2026-12-31)
 
 ## Planned
 - [ ] Files and pictures on the shared clipboard (text works)
 
 ## Known issues
-- A virtual machine cannot see the Wi-Fi card of the host; Wi-Fi networks need a USB adapter
+- A virtual machine cannot see the Wi-Fi card of the host; connecting to Wi-Fi networks needs a USB adapter, and the scanner needs that or the helper in `tools/host`
 - With Hyper-V active on the host, a busy last processor stops the clock of VirtualBox; the system keeps that one free, so programs get one processor less
 - The Intel HD Audio and the VMSVGA graphics that VirtualBox emulates can each crash the kernel after a restart; the appliance uses ICH AC97 and VBoxSVGA
 - No USB Wi-Fi adapter was at hand: Wi-Fi was tested with simulated radios

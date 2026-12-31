@@ -6,6 +6,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versions: [S
 ## [Unreleased]
 
 ### Added
+- Files: the whole file system, hidden files, search through all subfolders, details with owner and rights, sorting, typed paths, ZIP and tar archives, deleting for good, and a read-only administrator view
+- Wi-Fi scanner: networks around with channel, signal over time, protection and a picture of the air; a helper for Windows feeds it in VirtualBox
+- `fs.scan`, `fs.info` and `fs.chmod` in the language
 - Size of menus, text and windows for the whole system, from 0% to 200%, in Settings > Display
 - Terminal text size with `Ctrl` and `+`, `-` or `0`, from the menu, or with `Ctrl` and the mouse wheel
 - Icon sizes and Settings in the right-click menu of the desktop
@@ -15,7 +18,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versions: [S
 
 ### Changed
 - The normal size of menus, text and icons is 25% larger
-- The appliance has 4 processors, 4 GB of memory and a 30 GB disk
+- The appliance has 4 processors, 10 GB of memory and a 30 GB disk
+- Drawing is shared between processors, and only the part of a window that changed is painted again
+- Copying and moving files no longer stops the desktop
+- The browser uses more memory for pages when the machine has more than 7 GB
+- When memory runs out, a program ends and the desktop stays
 - Programs run on all processors except the last, which keeps the clock of the machine steady under Hyper-V
 - README and third-party list are in English and name the author
 

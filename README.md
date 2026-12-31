@@ -18,7 +18,9 @@ Made in Thailand by **Satetapong Sanguansuk** ([@satetapongsa](https://github.co
 - **Password sign-in**: set a password on the first start. Log out is at the top right of the screen.
 - **Themes**: 14 wallpapers drawn by code. The system colours follow the picture, and you can have new pictures drawn on the machine.
 - **Network**: uses the internet connection of the host computer right away. Wi-Fi works with a USB adapter.
-- **More apps**: files, notes, a studio for writing apps, terminal, calendar, photos, paint, calculator, clock, the 2048 game, a system monitor, a light web reader and settings.
+- **Files**: the whole file system from `/`, hidden files, search through all subfolders, owners and rights, ZIP and tar archives, and a read-only administrator view for the folders of the system.
+- **Wi-Fi scanner**: every network around with its channel, signal in dBm, protection and a picture of the air. In a virtual machine it needs a small helper on Windows or a USB adapter ([how](#wi-fi-scanner)).
+- **More apps**: notes, a studio for writing apps, terminal, calendar, photos, paint, calculator, clock, the 2048 game, a system monitor, a light web reader and settings.
 - **The Wavy language**: write with English or Thai keywords, and use your own apps on the machine at once ([language guide](docs/language-guide.md)).
 - **Low memory use**: about 200 MB after start. Memory of programs that are not in use is compressed.
 - **English and Thai**: the system starts in Thai. To switch, open the settings app (the gear in the dock), choose the page `ภาษาและแป้นพิมพ์` (Language & Keyboard) and select English.
@@ -42,10 +44,10 @@ Check your downloads against `SHA256SUMS`.
 
 ### Processors, memory and disk
 
-`WavyOS.ova` uses 4 processors, 4 GB of memory and a disk that grows as you use it, up to 30 GB. You can change the first two in Settings > System while the machine is off:
+`WavyOS.ova` uses 4 processors, 10 GB of memory and a disk that grows as you use it, up to 30 GB. You can change the first two in Settings > System while the machine is off:
 
 - **Processors:** programs use all of them except the last, which keeps the clock of the machine steady. When Hyper-V is active on Windows (WSL and Docker use it too), VirtualBox would otherwise stop that clock for seconds at a time. `nproc` therefore shows 3 of 4.
-- **Memory:** 2 GB is enough for the desktop. Choose 8 GB for many browser tabs or containers, if the computer has 16 GB or more.
+- **Memory:** 10 GB suits a computer with 16 GB or more; close other large programs, such as Docker Desktop, before you start the machine. With 24 GB or more you can choose 12 GB. On a smaller computer choose 4 GB; 2 GB is enough for the desktop. The browser uses more memory for its pages when there is more.
 
 ## Getting started
 
@@ -57,6 +59,22 @@ You can change or remove the password in Settings > Account & Password.
 
 VirtualBox passes the connection of the host to the machine as a wired NAT network, whether the host itself uses Wi-Fi or a cable. It works without any setup.
 A virtual machine cannot see the Wi-Fi card of a laptop. To choose Wi-Fi networks inside Wavy OS, plug in a USB Wi-Fi adapter, select it in the VirtualBox menu Devices > USB, then open Settings > Network.
+
+### Wi-Fi scanner
+
+A virtual machine cannot use the Wi-Fi card of Windows, but Windows can tell it what it hears. Start the machine with `tools/host/start-wavy.cmd` instead of the VirtualBox window. It opens the machine named `Wavy OS` together with a helper that passes on the names, channels and signal levels of the networks around, never a password, and that ends with the machine.
+If Windows refuses, turn on Settings > Privacy & security > Location. With a USB adapter no helper is needed, and you can also connect from inside.
+
+### Files
+
+| Keys | Action |
+|---|---|
+| `Ctrl+H` | Show or hide hidden files |
+| `Ctrl+L` | Type a path |
+| `Ctrl+F` | Search here; the button beside it searches all subfolders |
+| `Ctrl+I`, `Alt+Enter` | Details, owner and rights |
+| `Alt+Left`, `Alt+Right`, `Alt+Up` | Back, forward, folder above |
+| `Delete`, `Shift+Delete` | Move to the Trash, delete for good |
 
 ### More programs
 
@@ -111,7 +129,7 @@ This creates `dist/WavyOS.ova` and `dist/WavyOS.iso`. The language tests run fir
 |---|---|
 | `runtime/` | The Wavy language runtime, drawing and hardware access, written in C |
 | `xhost/` | Shows X11 programs such as the browser in Wavy windows |
-| `tools/` | The wallpaper generator and the clipboard shared with the host |
+| `tools/` | The wallpaper generator, the clipboard shared with the host, the reader for the administrator view of Files and the Wi-Fi helper for Windows |
 | `system/` | The desktop, apps and libraries, written in Wavy |
 | `kernel/` | Kernel configuration |
 | `rootfs/` | System configuration files |
@@ -125,6 +143,7 @@ This creates `dist/WavyOS.ova` and `dist/WavyOS.iso`. The language tests run fir
 - The root account is locked, and no service accepts connections from outside.
 - Passwords are stored with bcrypt, and repeated wrong tries make you wait.
 - The part with administrator rights accepts only a fixed list of requests, such as shutting down, checking a password and joining Wi-Fi.
+- The administrator view of Files asks for your password when there is one. Its helper can list folders and read files, and cannot change anything.
 - The clipboard is shared with the host. You can turn this off in the VirtualBox menu Devices > Shared Clipboard.
 
 ## Author
