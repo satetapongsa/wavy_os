@@ -68,8 +68,8 @@ type Files {
   fn open(p) { self.go(p) }
   fn entry(q, path) => {name: q.name, path, dir: q.dir, size: q.size, time: q.time, link: q.link, mode: q.mode, ext: core.ext(q.name), low: q.name.lower()}
   fn reload() {
-    if self.root { return self.ask_root("L", self.path, fn(ok, body) { if ok { self.fill(self.read_records(body)) } else { self.denied = true
-          self.fill([]) } }) }
+    if self.root { return self.ask_root("L", self.path, fn(ok, body) { self.denied = !ok
+        if ok { self.fill(self.read_records(body)) } else { self.fill([]) } }) }
     if self.deep and self.find.text.trim() != "" { return self.start_hunt() }
     self.stop_hunt()
     let l = fs.scan(self.path)
