@@ -37,11 +37,11 @@
       </Item>
       <Item>
         <rasd:AllocationUnits>MegaBytes</rasd:AllocationUnits>
-        <rasd:Caption>4096 MB of memory</rasd:Caption>
+        <rasd:Caption>10240 MB of memory</rasd:Caption>
         <rasd:Description>Memory Size</rasd:Description>
         <rasd:InstanceID>2</rasd:InstanceID>
         <rasd:ResourceType>4</rasd:ResourceType>
-        <rasd:VirtualQuantity>4096</rasd:VirtualQuantity>
+        <rasd:VirtualQuantity>10240</rasd:VirtualQuantity>
       </Item>
       <Item>
         <rasd:Address>0</rasd:Address>
@@ -88,7 +88,7 @@
     <vbox:Machine ovf:required="false" version="1.19-linux" uuid="{8dd9edf8-98a2-47e7-a38c-8c8581cfb139}" name="Wavy OS" OSType="Linux_64" snapshotFolder="Snapshots">
       <ovf:Info>Complete VirtualBox machine configuration in VirtualBox format</ovf:Info>
       <Hardware>
-        <Memory RAMSize="4096"/>
+        <Memory RAMSize="10240"/>
         <HID Pointing="USBTablet"/>
         <Boot>
           <Order position="1" device="HardDisk"/>

@@ -16,7 +16,7 @@ RUN mkdir /out && gcc -O2 -Wall -D_GNU_SOURCE -fstack-protector-strong -fPIE -pi
 # small programs; the pictures are drawn by code during the build, and that program goes into the system too
 FROM tools AS pictures
 COPY tools /src/tools
-RUN mkdir /out && gcc -O2 -Wall -static-pie -fPIE -fstack-protector-strong -Wl,-z,relro,-z,now -s -o /out/wavy-hostclip /src/tools/hostclip.c -lpthread
+RUN mkdir /out && gcc -O2 -Wall -static-pie -fPIE -fstack-protector-strong -Wl,-z,relro,-z,now -s -o /out/wavy-hostclip /src/tools/hostclip.c -lpthread && gcc -O2 -Wall -static-pie -fPIE -fstack-protector-strong -Wl,-z,relro,-z,now -s -o /out/wavy-rootview /src/tools/rootview.c
 RUN gcc -O3 -march=x86-64-v2 -ffast-math -static -s -I/usr/include/stb -o /out/wavy-wallpaper /src/tools/wallpapers.c -lm -lpthread && sh /src/tools/wallpapers.sh /out/wavy-wallpaper /out/wallpapers
 
 FROM tools AS check

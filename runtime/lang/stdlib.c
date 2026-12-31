@@ -1,5 +1,8 @@
 // Built-in functions: text, lists, maps, math, time, json and files.
 #include "wavy.h"
+#include <pwd.h>
+#include <grp.h>
+#include <fcntl.h>
 #include <ctype.h>
 #include <dirent.h>
 #include <errno.h>
@@ -209,6 +212,19 @@ FN(f_write) { // write to a temporary file, then rename, so a crash cannot trunc
 FN(f_append) { UNUSED; STR(0, p); STR(1, s); FILE *f = fopen(p->s, "ab"); if (!f) { fserr = errno; return V_FALSE; } fwrite(s->s, 1, s->len, f); fclose(f); return V_TRUE; }
 FN(f_list) { UNUSED; STR(0, p); DIR *d = opendir(p->s); if (!d) { fserr = errno; return V_NULL; } ObjList *l = wv_list(); struct dirent *e; while ((e = readdir(d))) if (strcmp(e->d_name, ".") && strcmp(e->d_name, "..")) wv_push_item(l, wv_cstr(e->d_name)); closedir(d); return V_OBJ(l); }
 FN(f_stat) { UNUSED; STR(0, p); struct stat s; if (stat(p->s, &s) && lstat(p->s, &s)) { fserr = errno; return V_NULL; } ObjMap *m = wv_map(); wv_set(m, "size", V_NUM((double)s.st_size)); wv_set(m, "dir", V_BOOL(S_ISDIR(s.st_mode))); wv_set(m, "file", V_BOOL(S_ISREG(s.st_mode))); wv_set(m, "exec", V_BOOL(!S_ISDIR(s.st_mode) && (s.st_mode & 0111))); wv_set(m, "time", V_NUM((double)s.st_mtime)); wv_set(m, "write", V_BOOL(!access(p->s, W_OK))); return V_OBJ(m); }
+FN(f_scan) { // scan(folder): every entry with its kind, size and time in one go; a link counts as what it points to
+  UNUSED; STR(0, p); DIR *d = opendir(p->s); if (!d) { fserr = errno; return V_NULL; } ObjList *l = wv_list(); struct dirent *e; struct stat s, t;
+  while ((e = readdir(d))) { if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..") || fstatat(dirfd(d), e->d_name, &s, AT_SYMLINK_NOFOLLOW)) continue; bool link = S_ISLNK(s.st_mode); if (link && !fstatat(dirfd(d), e->d_name, &t, 0)) s = t;
+    ObjMap *m = wv_map(); wv_push_item(l, V_OBJ(m)); wv_set(m, "name", wv_cstr(e->d_name)); wv_set(m, "dir", V_BOOL(S_ISDIR(s.st_mode))); wv_set(m, "link", V_BOOL(link)); wv_set(m, "size", V_NUM((double)s.st_size)); wv_set(m, "time", V_NUM((double)s.st_mtime)); wv_set(m, "mode", V_NUM(s.st_mode & 07777)); }
+  closedir(d); return V_OBJ(l);
+}
+FN(f_info) { // info(path): the entry itself, with its owner, rights and the target of a link
+  UNUSED; STR(0, p); struct stat s; if (lstat(p->s, &s)) { fserr = errno; return V_NULL; } ObjMap *m = wv_map(); char b[4096]; mode_t k = s.st_mode;
+  wv_set(m, "kind", wv_cstr(S_ISDIR(k) ? "folder" : S_ISREG(k) ? "file" : S_ISLNK(k) ? "link" : S_ISBLK(k) || S_ISCHR(k) ? "device" : S_ISFIFO(k) ? "pipe" : "socket")); wv_set(m, "size", V_NUM((double)s.st_size)); wv_set(m, "time", V_NUM((double)s.st_mtime)); wv_set(m, "mode", V_NUM(k & 07777)); wv_set(m, "mine", V_BOOL(s.st_uid == geteuid()));
+  struct passwd *u = getpwuid(s.st_uid); if (u) snprintf(b, sizeof b, "%s", u->pw_name); else snprintf(b, sizeof b, "%u", s.st_uid); wv_set(m, "owner", wv_cstr(b)); struct group *g = getgrgid(s.st_gid); if (g) snprintf(b, sizeof b, "%s", g->gr_name); else snprintf(b, sizeof b, "%u", s.st_gid); wv_set(m, "group", wv_cstr(b));
+  ssize_t n = S_ISLNK(k) ? readlink(p->s, b, sizeof b - 1) : -1; if (n >= 0) { b[n] = 0; wv_set(m, "target", wv_cstr(b)); } return V_OBJ(m);
+}
+FN(f_chmod) { UNUSED; STR(0, p); INT(1, k); if (k < 0 || k > 0777) return wv_error("chmod: rights out of range"); if (!chmod(p->s, (mode_t)k)) return V_TRUE; fserr = errno; return V_FALSE; }
 FN(f_exists) { UNUSED; STR(0, p); return V_BOOL(!access(p->s, F_OK)); }
 FN(f_mkdir) { UNUSED; STR(0, p); if (!mkdir(p->s, 0755)) return V_TRUE; fserr = errno; return V_FALSE; }
 FN(f_rename) { UNUSED; STR(0, a); STR(1, b); if (!access(b->s, F_OK)) { fserr = EEXIST; return V_FALSE; } if (!rename(a->s, b->s)) return V_TRUE; fserr = errno; return V_FALSE; }
@@ -234,5 +250,5 @@ void wv_open_std(void) {
   TABLE(vm.m_map, {"len", o_len, 0, 0}, {"keys", o_keys, 0, 0}, {"values", o_values, 0, 0}, {"has", o_has, 1, 1}, {"get", o_get, 1, 2}, {"remove", o_remove, 1, 1}, {"copy", o_copy, 0, 0}, {"merge", o_merge, 1, 1});
   TABLE(wv_module("time"), {"now", t_now, 0, 0}, {"unix", t_unix, 0, 0}, {"date", t_date, 0, 2}, {"make", t_make, 3, 3}, {"sleep", t_sleep, 1, 1});
   TABLE(wv_module("json"), {"str", j_str, 1, 1}, {"parse", j_parse, 1, 1});
-  TABLE(wv_module("fs"), {"read", f_read, 1, 1}, {"write", f_write, 2, 2}, {"append", f_append, 2, 2}, {"list", f_list, 1, 1}, {"stat", f_stat, 1, 1}, {"exists", f_exists, 1, 1}, {"mkdir", f_mkdir, 1, 1}, {"rename", f_rename, 2, 2}, {"remove", f_remove, 1, 1}, {"space", f_space, 1, 1}, {"error", f_error, 0, 0});
+  TABLE(wv_module("fs"), {"read", f_read, 1, 1}, {"write", f_write, 2, 2}, {"append", f_append, 2, 2}, {"list", f_list, 1, 1}, {"stat", f_stat, 1, 1}, {"scan", f_scan, 1, 1}, {"info", f_info, 1, 1}, {"chmod", f_chmod, 2, 2}, {"exists", f_exists, 1, 1}, {"mkdir", f_mkdir, 1, 1}, {"rename", f_rename, 2, 2}, {"remove", f_remove, 1, 1}, {"space", f_space, 1, 1}, {"error", f_error, 0, 0});
 }

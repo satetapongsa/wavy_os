@@ -46,6 +46,8 @@ type Browser {
     let first = ""   // a calm new-tab page to begin with; the user may switch these on again
     if !fs.exists(PROFILE + "/prefs.js") { for k in ["showWeather", "widgets.system.enabled", "widgets.enabled", "widgets.system.crossword.enabled", "widgets.system.pictureOfTheDay.enabled", "widgets.system.clocks.enabled", "feeds.section.topstories", "feeds.system.topstories"] { first += "user_pref(\"browser.newtabpage.activity-stream.{k}\", false);\n" } }
     // the look and the language follow the system every time
+    let gb = sys.stats().mem_total / 1073741824, room = gb > 7 ? [4, 524288, 1048576, 8, "true"] : gb > 3.5 ? [3, 131072, 262144, 4, "false"] : [2, 49152, 131072, 2, "false"]   // a machine with much memory keeps more pages and pictures ready
+    first += "user_pref(\"dom.ipc.processCount\", {room[0]});\nuser_pref(\"browser.cache.memory.capacity\", {room[1]});\nuser_pref(\"browser.cache.disk.capacity\", {room[2]});\nuser_pref(\"browser.sessionhistory.max_total_viewers\", {room[3]});\nuser_pref(\"dom.ipc.processPrelaunch.enabled\", {room[4]});\n"
     fs.write(PROFILE + "/user.js", "user_pref(\"ui.systemUsesDarkTheme\", {core.settings.dark ? 1 : 0});\nuser_pref(\"intl.locale.requested\", \"{core.settings.lang == "th" ? "th" : "en-US"}\");\nuser_pref(\"layout.css.devPixelsPerPx\", \"{round(self.k, 3)}\");\n" + first)
     let z = screen.size(), q = self.pixels(max(520, self.win.w), max(340, self.win.h)), w = q[0], h = q[1], cmd = [HOST, str(w), str(h), str(max(w, z.pw)), str(max(h, z.ph)), "/usr/bin/firefox", "--profile", PROFILE]
     if self.url { cmd.push(self.url) }

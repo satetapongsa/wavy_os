@@ -37,6 +37,7 @@ static void console_text(void) { // give the screen and keyboard back to the tex
   ioctl(fd, KDSKBMODE, K_UNICODE); ioctl(fd, KDSETMODE, KD_TEXT); close(fd);
 }
 
+static void keep_alive(const char *score) { int f = open("/proc/self/oom_score_adj", O_WRONLY | O_CLOEXEC); if (f >= 0) { if (write(f, score, strlen(score)) < 0) say("oom_score_adj"); close(f); } } // when memory runs out other programs go first
 static void become_user(const struct passwd *p) {
   if (initgroups(p->pw_name, p->pw_gid) || setgid(p->pw_gid) || setuid(p->pw_uid) || setuid(0) == 0) _exit(126);
   clearenv(); setenv("HOME", p->pw_dir, 1); setenv("USER", p->pw_name, 1); setenv("LOGNAME", p->pw_name, 1); setenv("SHELL", p->pw_shell, 1);
@@ -91,7 +92,7 @@ static pid_t start(bool text) {
   sudo_rule(has_password()); // also follows a password changed with passwd
   if (wire >= 0) close(wire); wire = -1; int sv[2] = {-1, -1}; if (!text && socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, sv)) sv[0] = sv[1] = -1;
   bool secret = has_password(), hello = greet; pid_t pid = fork(); if (pid) { if (sv[1] >= 0) close(sv[1]); wire = sv[0]; greet = false; return pid; }
-  for (int i = 1; i < 32; i++) signal(i, SIG_DFL);
+  keep_alive("0"); for (int i = 1; i < 32; i++) signal(i, SIG_DFL);
   sigset_t none; sigemptyset(&none); sigprocmask(SIG_SETMASK, &none, NULL);
   setsid(); int tty = open("/dev/tty1", O_RDWR); if (tty < 0) _exit(125);
   ioctl(tty, TIOCSCTTY, 1); if (fchown(tty, p->pw_uid, -1)) {} fchmod(tty, 0620);
@@ -100,7 +101,7 @@ static pid_t start(bool text) {
   int log = open(LOG, O_WRONLY | O_CREAT | O_APPEND | O_NOFOLLOW, 0644); if (log < 0) log = open("/dev/null", O_WRONLY);
   dup2(log, 1); dup2(log, 2); if (log > 2) close(log); if (tty > 2) close(tty);
   int priv = sv[1] >= 0 ? fcntl(sv[1], F_DUPFD, 10) : -1;
-  bool frames = boot_flag("wavy.frames"); become_user(p); setenv("WAVY_GREET", secret ? "password" : hello ? "open" : "", 1); if (priv >= 0) { char num[12]; snprintf(num, sizeof num, "%d", priv); setenv("WAVY_SESSION", num, 1); }
+  keep_alive("-600"); bool frames = boot_flag("wavy.frames"); become_user(p); setenv("WAVY_GREET", secret ? "password" : hello ? "open" : "", 1); if (priv >= 0) { char num[12]; snprintf(num, sizeof num, "%d", priv); setenv("WAVY_SESSION", num, 1); }
   if (frames) setenv("WAVY_FRAMES", "1", 1); // write frame times to the log
   execl("/system/bin/wavy", "wavy", "/system/desktop.wv", (char *)NULL); _exit(127);
 }
@@ -125,7 +126,7 @@ static bool boot_flag(const char *word) {
 static void onchild(int s) { (void)s; }
 int main(void) {
   struct sigaction sa = {.sa_handler = onchild}; sigaction(SIGCHLD, &sa, NULL); signal(SIGPIPE, SIG_IGN); signal(SIGHUP, SIG_IGN); signal(SIGINT, SIG_IGN);
-  struct stat st; if (!stat(LOG, &st) && st.st_size > 1 << 20) rename(LOG, LOG ".old");
+  keep_alive("-900"); struct stat st; if (!stat(LOG, &st) && st.st_size > 1 << 20) rename(LOG, LOG ".old");
   int ctl = control(); bool text = boot_flag("wavy.text"); int quick = 0; char line[32]; size_t len = 0; bool longline = false;
   for (;;) {
     double began = now(); pid_t child = start(text); if (child < 0) { sleep(5); continue; }

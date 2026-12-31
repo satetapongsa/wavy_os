@@ -16,3 +16,9 @@ print(big.len(), big.k999, big.k998, big.keys().slice(0, 3)) // expect: 334 999 
 let junk = null
 for i in 0..300000 { junk = [i, "s{i}", {v: i}] }
 print(junk, big.k3, memory_used() < 60000000) // expect: [299999, "s299999", {v: 299999}] 3 true
+let sd = "/tmp/wavy_scan"
+if !fs.exists(sd) { fs.mkdir(sd) }
+fs.write(sd + "/.hidden", "abc")
+let sc = fs.scan(sd), si = fs.info(sd + "/.hidden")
+print(sc.len(), sc[0].name, sc[0].size, sc[0].dir, fs.scan("/nope"), si.kind, fs.chmod(sd + "/.hidden", 384), fs.info(sd + "/.hidden").mode, fs.info("/nope")) // expect: 1 .hidden 3 false null file true 384 null
+print("a{chr(0)}b".split(chr(0)).len(), "x{chr(0)}y".bytes()) // expect: 2 3

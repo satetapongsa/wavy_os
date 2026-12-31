@@ -26,7 +26,7 @@ find $R/usr/lib/firefox/browser/defaults $R/usr/lib/firefox/distribution -type f
 mkdir -p $R/system/bin $R/system/fonts
 cp -r /src/system/. $R/system/
 cp "/src/docs/คู่มือภาษา Wavy.md" $R/system/welcome/
-cp /out/wavy-xhost /out/wavy-hostclip /out/wavy /out/wavy-session /out/wavy-clock /pictures/wavy-wallpaper $R/system/bin/
+cp /out/wavy-xhost /out/wavy-hostclip /pictures/wavy-rootview /out/wavy /out/wavy-session /out/wavy-clock /pictures/wavy-wallpaper $R/system/bin/
 rm -rf $R/system/wallpapers && cp -r /pictures/wallpapers $R/system/
 cp -L /usr/share/fonts/inter/InterVariable.ttf /usr/share/fonts/noto/NotoSansThai-Regular.ttf /usr/share/fonts/noto/NotoSansThai-Medium.ttf /usr/share/fonts/noto/NotoSansThai-SemiBold.ttf /usr/share/fonts/noto/NotoSansThai-Bold.ttf /usr/share/fonts/jetbrains-mono/JetBrainsMono-Regular.ttf /usr/share/fonts/jetbrains-mono/JetBrainsMono-Bold.ttf $R/system/fonts/
 chown -R 0:0 $R/system
@@ -54,12 +54,12 @@ echo Asia/Bangkok > $R/etc/timezone
 on() { chroot $R rc-update -q add "$1" "$2"; }
 for s in devfs dmesg mdev hwdrivers; do on $s sysinit; done
 for s in hwclock sysctl hostname bootmisc syslog seedrng localmount root fsck wavy-memory wavy-devices; do on $s boot; done
-for s in networking acpid crond ntpd virtualbox-guest-additions wavy-grow; do on $s default; done
+for s in networking acpid crond ntpd virtualbox-guest-additions wavy-grow wavy-preload; do on $s default; done
 for s in mount-ro killprocs savecache; do on $s shutdown; done
 sed -i 's/^#\?rc_parallel=.*/rc_parallel="NO"/; s/^#\?rc_logger=.*/rc_logger="NO"/' $R/etc/rc.conf
 sed -i 's/^#\?clock=.*/clock="UTC"/' $R/etc/conf.d/hwclock
 echo 'NTPD_OPTS="-N -p pool.ntp.org"' > $R/etc/conf.d/ntpd
 echo 'kill_delay="1"' > $R/etc/conf.d/killprocs   # time for programs to save and stop
-printf 'kernel.printk = 3 4 1 3\nvm.swappiness = 100\nvm.page-cluster = 0\nnet.ipv4.ping_group_range = 0 2147483647\n' > $R/etc/sysctl.d/90-wavy.conf
+printf 'kernel.printk = 3 4 1 3\nvm.swappiness = 100\nvm.page-cluster = 0\nvm.vfs_cache_pressure = 50\nvm.dirty_background_bytes = 67108864\nvm.dirty_bytes = 268435456\nvm.min_free_kbytes = 65536\nfs.inotify.max_user_watches = 262144\nnet.ipv4.ping_group_range = 0 2147483647\n' > $R/etc/sysctl.d/90-wavy.conf
 mkdir -p $R/boot $R/media $R/mnt $R/run $R/tmp
 rm -rf $R/var/cache/apk/* $R/dev/*
