@@ -64,6 +64,14 @@ let apps = {
     tile(g, x, y, s, 0x2e3440, 0x12151b)
     g.path("R16 24 68 52 7", x, y, k, 0x0b0d11)
     g.stroke("M20 54 L33 54 L40 36 L50 68 L58 46 L63 54 L80 54", x, y, k, 4.4, 0x47e58a) },
+  nettest: fn(g, x, y, s) { let k = s / 100
+    tile(g, x, y, s, 0x4cd0a0, 0x0a7f8f)
+    let cx = x + 50 * k, cy = y + 62 * k, r = 30 * k
+    for i in 0..13 { let a = math.pi * (1 + i / 12)
+      g.line(cx + math.cos(a) * (r - 7 * k), cy + math.sin(a) * (r - 7 * k), cx + math.cos(a) * r, cy + math.sin(a) * r, 3 * k, 0xdcffffff) }
+    let a = math.pi * 1.72
+    g.line(cx, cy, cx + math.cos(a) * r * 0.86, cy + math.sin(a) * r * 0.86, 4 * k, 0xffffff)
+    g.circle(cx, cy, 5 * k, 0xffffff) },
   wifi: fn(g, x, y, s) { let k = s / 100
     tile(g, x, y, s, 0x1fd3a5, 0x0a6f8f)
     g.stroke("M20 44 C37 27 63 27 80 44", x, y, k, 6, 0xb0ffffff)

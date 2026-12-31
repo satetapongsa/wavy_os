@@ -1,0 +1,206 @@
+// Tests your own connection: how fast it is, how steady, and how long packets take to your router or a server you choose.
+// It talks only to a public speed endpoint for the speed figures and to the host you name for latency. It sends no files of
+// yours, only zero bytes to measure upload. Nothing here attacks a network; it measures the one this computer is on.
+use core
+use icons
+use ui as uilib
+let app = {id: "nettest", name: "ทดสอบเน็ต", name_en: "Network Test", w: 880, h: 600, min_w: 660, min_h: 470, single: true}
+let tr = core.tr
+let DOWN = "https://speed.cloudflare.com/__down?bytes=100000000", UP = "https://speed.cloudflare.com/__up", UA = "WavyOS-NetTest"
+let GRAPH = 70
+
+// A host name or address with nothing that a shell could act on; it is passed as a plain argument, this only keeps it tidy
+fn safe_host(s) { s = s.trim()
+  if s == "" or s.len() > 255 { return null }
+  for ch in s.chars() { if !"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.:-_".has(ch) { return null } }
+  return s }
+fn hex_ip(h) { if h.len() != 8 { return null }
+  let b = []
+  for i in 0..4 { let v = num("0x" + h.sub(i * 2, i * 2 + 2))
+    if v == null { return null }
+    b.push(v) }
+  return "{b[3]}.{b[2]}.{b[1]}.{b[0]}" }
+fn gateway() { for l in (fs.read("/proc/net/route") ?? "").split("\n").slice(1) { let p = l.split("\t")
+    if p.len() >= 3 and p[1] == "00000000" { let ip = hex_ip(p[2])
+      if ip { return {iface: p[0], ip} } } }
+  return null }
+fn first_dns() { for l in (fs.read("/etc/resolv.conf") ?? "").split("\n") { if l.starts("nameserver ") { return l.sub(11).trim() } }
+  return "" }
+fn mbps(v) => v == null ? null : v * 8 / 1000000
+
+type Net {
+  fn init(win) { self.win = win
+    self.interval = 2000
+    self.hostf = uilib.field_state("")
+    self.host_set = false
+    self.phase = "idle"       // idle, ping, download, upload
+    self.job = null
+    self.result = {ping: null, down: null, up: null}
+    self.graph = []
+    self.unit = ""
+    self.watch = false        // keep pinging the host and draw the latency
+    self.wjob = null
+    self.wbuf = ""
+    self.hist = []            // latency of each reply while watching; null means none came
+    self.lastrx = null
+    self.lastt = 0
+    self.look() }
+  fn look() { let g = gateway()
+    self.gw = g ? g.ip : ""
+    self.iface = g ? g.iface : ""
+    let n = sys.net()
+    self.up = n.up == true
+    self.ip = str(n.ip ?? "")
+    self.dns = first_dns()
+    if !self.host_set and self.gw != "" { self.hostf.text = self.gw
+      self.host_set = true } }
+  fn host() => safe_host(self.hostf.text) ?? "1.1.1.1"
+  fn running() => self.phase != "idle"
+  // ---- the one-off test: latency, then download, then upload
+  fn start() { if self.running() { return null }
+    self.result = {ping: null, down: null, up: null}
+    self.graph = []
+    self.begin("ping") }
+  fn begin(phase) { self.phase = phase
+    self.graph = []
+    self.unit = phase == "ping" ? "ms" : "Mbit/s"
+    let s = sys.stats()
+    self.lastrx = phase == "download" ? s.net_rx : phase == "upload" ? s.net_tx : null
+    self.lastt = time.now()
+    if phase == "ping" { self.job = sys.spawn(["ping", "-n", "-c", "20", "-i", "0.2", "-w", "8", "--", self.host()]) }
+    else if phase == "download" { self.job = sys.spawn(["curl", "-s", "-o", "/dev/null", "-w", "%\{speed_download}", "--max-time", "15", "-A", UA, DOWN]) }
+    else { self.job = sys.spawn(["sh", "-c", "head -c 25000000 /dev/zero | curl -s -o /dev/null -w '%\{speed_upload}' --max-time 12 -X POST -H 'Content-Type: application/octet-stream' --data-binary @- -A \"$1\" \"$2\"", "sh", UA, UP]) }
+    self.interval = 250
+    self.win.next_tick = 0 }
+  fn stop() { if self.job { self.job.kill()
+      self.job = null }
+    self.phase = "idle"
+    self.interval = 2000 }
+  fn next() { self.job = null
+    let order = {ping: "download", download: "upload", upload: "idle"}
+    let n = order[self.phase]
+    if n == "idle" { self.phase = "idle"
+      self.interval = 2000 } else { self.begin(n) } }
+  fn parse_ping(out) { let r = {avg: null, jit: null, loss: 100.0}
+    for seg in out.replace("\n", ",").split(",") { let s = seg.trim()
+      if s.ends("packet loss") { r.loss = num(s.split("%")[0]) ?? 100 } }
+    let a = out.find("min/avg/max") ?? -1
+    if a >= 0 { let e = out.find(" = ", a) ?? -1
+      if e >= 0 { let nums = out.sub(e + 3).trim().split(" ")[0].split("/")
+        if nums.len() >= 2 { r.avg = num(nums[1]) }
+        if nums.len() >= 4 { r.jit = num(nums[3]) } } }
+    return r }
+  fn sample(up) { let s = sys.stats(), now = time.now(), dt = now - self.lastt
+    if self.lastrx != null and dt > 0 { let v = mbps(((up ? s.net_tx : s.net_rx) - self.lastrx) / dt)
+      self.graph.push(max(0, v))
+      if self.graph.len() > GRAPH { self.graph.remove_at(0) } }
+    self.lastrx = up ? s.net_tx : s.net_rx
+    self.lastt = now }
+  fn tick(now) {
+    if self.watch { self.read_watch() }
+    if !self.job { return self.watch }
+    if self.phase == "download" { self.sample(false) }
+    if self.phase == "upload" { self.sample(true) }
+    if !self.job.done() { self.win.redraw()
+      return true }
+    let out = self.job.read(), ok = self.job.code() == 0
+    if self.phase == "ping" { self.result.ping = self.parse_ping(out) }
+    else if self.phase == "download" { self.result.down = ok ? mbps(num(out.trim())) : null }
+    else if self.phase == "upload" { self.result.up = ok ? mbps(num(out.trim())) : null }
+    self.next()
+    self.win.redraw()
+    return true }
+  // ---- watching: a steady stream of pings, so you can see your link hold or wobble
+  fn toggle_watch() { self.watch = !self.watch
+    if self.watch { self.hist = []
+      self.wbuf = ""
+      self.wjob = sys.spawn(["ping", "-n", "-i", "0.5", "-O", "-W", "1", "--", self.host()])
+      self.interval = 300
+      self.win.next_tick = 0 }
+    else if self.wjob { self.wjob.kill()
+      self.wjob = null
+      if !self.running() { self.interval = 2000 } } }
+  fn read_watch() { if !self.wjob { return null }
+    self.wbuf += self.wjob.read()
+    let lines = self.wbuf.split("\n")
+    self.wbuf = lines.pop() ?? ""
+    for l in lines { let i = l.find("time=") ?? -1
+      if i >= 0 { self.push_hist(num(l.sub(i + 5).split(" ")[0])) }
+      else if l.has("no answer") or l.has("Unreachable") or l.has("Time to live") { self.push_hist(null) } }
+    if self.wjob.done() { self.wjob = sys.spawn(["ping", "-n", "-i", "0.5", "-O", "-W", "1", "--", self.host()]) }   // keep it going
+    self.win.redraw() }
+  fn push_hist(v) { self.hist.push(v)
+    if self.hist.len() > GRAPH { self.hist.remove_at(0) } }
+  fn closing() { if self.job { self.job.kill() }
+    if self.wjob { self.wjob.kill() } }
+  fn can_close() { return true }
+  // ---- drawing
+  fn phase_text() => {ping: tr("กำลังวัดการตอบสนอง…", "Measuring latency…"), download: tr("กำลังทดสอบดาวน์โหลด…", "Testing download…"), upload: tr("กำลังทดสอบอัปโหลด…", "Testing upload…")}[self.phase] ?? ""
+  fn plot(u, x, y, w, h, data, color, unit) { let g = u.g, c = core.c
+    g.rect(x, y, w, h, 12, c.card)
+    let top = 0.0
+    for v in data { if v != null and v > top { top = v } }
+    top = top <= 0 ? 1 : top * 1.2
+    for i in 0..3 { let ly = y + 30 + (h - 40) * i / 2
+      g.fill(x + 44, ly, w - 56, 1, c.line)
+      g.text(x + 38, ly, round(top * (1 - i / 2.0), top < 10 ? 1 : 0), 10, c.text3, 400, 2) }
+    g.text(x + 14, y + 16, unit, 11, c.text3, 500)
+    g.text(x + w - 14, y + 16, data.len() > 0 and data.last() != null ? round(data.last(), top < 10 ? 1 : 0) + " " + unit : "", 12.5, color, 700, 2)
+    let gx = x + 44, gw = w - 56, gy = y + 30, gh = h - 40, n = GRAPH
+    let d = "", open = false, x0 = gx + gw - (data.len() - 1) * gw / (n - 1)
+    for i, v in data { if v == null { open = false
+        continue }
+      let px = round(x0 + i * gw / (n - 1), 1), py = round(gy + gh * (1 - clamp(v / top, 0, 1)), 1)
+      d += "{open ? "L" : "M"}{px} {py} "
+      open = true }
+    if d != "" { g.stroke(d, 0, 0, 1, 1.9, color) }
+    // where a reply never came, mark the gap in red
+    for i, v in data { if v == null and i < data.len() { g.circle(x0 + i * gw / (n - 1), gy + gh - 2, 2, c.red) } } }
+  fn tile(u, x, y, w, glyph, title, value, sub, color) { let g = u.g, c = core.c
+    g.rect(x, y, w, 92, 12, c.card)
+    icons.glyph(g, glyph, x + 14, y + 14, 18, color)
+    g.text(x + 40, y + 24, title, 12.5, c.text2, 600)
+    g.text(x + 14, y + 58, value, 27, c.text, 700)
+    g.text(x + 14, y + 80, sub, 11.5, c.text3) }
+  fn draw(u) { let g = u.g, c = core.c, w = u.w, h = u.h, x = 16, cw = w - 32
+    g.fill(0, 0, w, h, c.bg)
+    u.titlebar(core.hooks.app_name(app))
+    self.look()
+    // how this computer is connected
+    g.rect(x, 52, cw, 60, 12, c.card)
+    g.circle(x + 32, 82, 17, self.up ? c.accent : c.press)
+    icons.glyph(g, "net", x + 22, 72, 20, self.up ? 0xffffff : c.text2)
+    g.text(x + 60, 74, self.up ? tr("เชื่อมต่อแล้ว", "Connected") : tr("ไม่ได้เชื่อมต่อ", "Not connected"), 13.5, c.text, 600)
+    let line = []
+    if self.ip != "" { line.push("IP " + self.ip) }
+    if self.gw != "" { line.push(tr("เราเตอร์ ", "Router ") + self.gw) }
+    if self.dns != "" { line.push("DNS " + self.dns) }
+    g.text(x + 60, 95, gfx.fit(line.join("   ·   "), cw - 90, 12), 12, c.text2)
+    let st = sys.stats()
+    g.text(x + cw - 14, 95, tr("รับรวม ", "In ") + core.size_text(st.net_rx ?? 0), 11.5, c.text3, 400, 2)
+    // controls
+    let run = self.running()
+    if u.button(x, 124, 150, 36, run ? tr("หยุด", "Stop") : tr("เริ่มทดสอบ", "Start Test"), run ? "danger" : "primary") { if run { self.stop() } else { self.start() } }
+    let fw = min(230, cw - 160 - 180)
+    u.field(self.hostf, x + 160, 124, fw, 36, self.gw == "" ? "1.1.1.1" : self.gw, {glyph: "net"})
+    if u.button(x + 160 + fw + 10, 124, cw - 160 - fw - 10, 36, self.watch ? tr("หยุดเฝ้าดู", "Stop Watching") : tr("เฝ้าดูต่อเนื่อง", "Watch Latency"), self.watch ? "danger" : "plain") { self.toggle_watch() }
+    // the three figures
+    let tw = (cw - 24) / 3, p = self.result.ping, dn = self.result.down, up = self.result.up
+    self.tile(u, x, 172, tw, "clock", tr("ปิงไป {gfx.fit(self.host(), 90, 12)}", "Ping {gfx.fit(self.host(), 90, 12)}"), p and p.avg != null ? "{round(p.avg, 1)} ms" : p ? tr("ไม่ตอบ", "No reply") : "—", p ? tr("เสีย {round(p.loss)}%  ·  กระเพื่อม {p.jit == null ? "—" : round(p.jit, 1)} ms", "loss {round(p.loss)}%  ·  jitter {p.jit == null ? "—" : round(p.jit, 1)} ms") : tr("ยังไม่ได้วัด", "not measured yet"), p and p.loss < 50 ? c.green : p ? c.red : c.text3)
+    self.tile(u, x + tw + 12, 172, tw, "download", tr("ดาวน์โหลด", "Download"), dn == null ? "—" : "{round(dn, dn < 100 ? 1 : 0)}", dn == null ? tr("ยังไม่ได้วัด", "not measured yet") : "Mbit/s", c.accent)
+    self.tile(u, x + (tw + 12) * 2, 172, tw, "refresh", tr("อัปโหลด", "Upload"), up == null ? "—" : "{round(up, up < 100 ? 1 : 0)}", up == null ? tr("ยังไม่ได้วัด", "not measured yet") : "Mbit/s", 0x8e5cf7)
+    // the live picture: speed while a test runs, latency while watching
+    let gy = 280, gh = h - gy - 16
+    if self.watch { self.plot(u, x, gy, cw, gh, self.hist, 0x12a5a8, "ms")
+      let seen = self.hist.filter(fn(v) => v != null), lost = self.hist.len() - seen.len()
+      g.text(x + cw / 2, gy + gh + 2, "", 1, c.bg)
+      let note = self.hist.len() == 0 ? tr("กำลังเฝ้าดู {self.host()}…", "Watching {self.host()}…") : tr("เฝ้าดู {self.host()}  ·  {seen.len()} ตอบ  ·  {lost} หาย", "Watching {self.host()}  ·  {seen.len()} replies  ·  {lost} lost")
+      g.text(x + 14, gy + 16, note, 12, c.text2, 500) }
+    else if run { self.plot(u, x, gy, cw, gh, self.graph, self.phase == "upload" ? 0x8e5cf7 : c.accent, self.unit)
+      g.text(x + 14, gy + 16, self.phase_text(), 12, c.text2, 500) }
+    else { g.rect(x, gy, cw, gh, 12, c.card)
+      icons.glyph(g, "net", x + cw / 2 - 22, gy + gh / 2 - 40, 44, c.text3)
+      u.text(x + cw / 2, gy + gh / 2 + 18, tr("กดเริ่มทดสอบเพื่อวัดความเร็วและการตอบสนองของเน็ตคุณ", "Start a test to measure your connection's speed and latency"), 13, c.text3, 400, 1)
+      u.text(x + cw / 2, gy + gh / 2 + 42, tr("ช่อง “ปิงไป” ใส่เราเตอร์หรือเซิร์ฟเวอร์ของคุณเองได้", "The ping box takes your own router or server"), 11.5, c.text3, 400, 1) } }
+}
+fn start(win, arg) => Net(win)
