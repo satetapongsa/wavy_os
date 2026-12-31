@@ -41,11 +41,13 @@ fn read_state(a) {
   wifi.state = m.wpa_state ?? ""
   wifi.ssid = wifi.state == "COMPLETED" ? m.ssid ?? "" : ""
   wifi.ip = m.ip_address ?? "" }
+fn band_of(mhz) { let m = num(mhz) ?? 0
+  return m >= 5925 ? "6" : m >= 4900 ? "5" : m >= 2400 ? "2.4" : "" }
 fn read_list(a) { let best = {}
   for l in a.split("\n").slice(1) { let p = l.split("\t")
     if p.len() < 5 or p[4] == "" or p[4].starts("\\x00") { continue }
     let s = num(p[2]) ?? -100, f = p[3], kind = f.has("EAP") ? "work" : f.has("PSK") or f.has("SAE") ? "lock" : f.has("WEP") ? "old" : "open"
-    if !best.has(p[4]) or best[p[4]].level < s { best[p[4]] = {raw: p[4], name: readable(p[4]), level: s, kind} } }
+    if !best.has(p[4]) or best[p[4]].level < s { best[p[4]] = {raw: p[4], name: readable(p[4]), level: s, kind, band: band_of(p[1])} } }
   let out = best.values()
   out.sort(fn(x, y) => x.level >= y.level)
   wifi.list = out }
@@ -151,7 +153,11 @@ type Page {
       g.rect(x, ry, w, 38, 8, now ? c.accent_soft : u.hov ? c.press : c.card)
       if kept { icons.glyph(g, "trash", x + w - 30, ry + 11, 16, c.text2) }
       icons.glyph(g, "wifi", x + 14, ry + 10, 18, q.level > -67 ? c.accent : c.text3)
-      g.text(x + 42, ry + 19, gfx.fit(q.name, w - 210, 13, now ? 600 : 400), 13, c.text, now ? 600 : 400)
+      let nx = x + 42
+      if q.band != "" { g.rect(x + 40, ry + 10, 34, 18, 5, now ? c.card : c.press)
+        g.text(x + 57, ry + 19, q.band, 10.5, q.band == "2.4" ? c.text3 : c.accent, 700, 1)
+        nx = x + 82 }
+      g.text(nx, ry + 19, gfx.fit(q.name, (x + w - 168) - nx, 13, now ? 600 : 400), 13, c.text, now ? 600 : 400)
       if q.kind != "open" { icons.glyph(g, "lock", x + w - 62, ry + 11, 15, c.text3) }
       g.text(x + w - 72, ry + 19, now ? tr("เชื่อมต่ออยู่", "Connected") : kept ? tr("บันทึกไว้", "Saved") : q.kind == "open" ? tr("เปิด", "Open") : "", 12, now ? c.accent : c.text3, 500, 2) }
     u.end_scroll(self.scroll) }

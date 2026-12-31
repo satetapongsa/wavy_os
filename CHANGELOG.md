@@ -18,6 +18,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versions: [S
 - Language guide in English
 
 ### Changed
+- Network settings: each Wi-Fi network shows its band (2.4 / 5 / 6 GHz)
 - The normal size of menus, text and icons is 25% larger
 - The appliance has 4 processors, 10 GB of memory and a 30 GB disk
 - Drawing is shared between processors, and only the part of a window that changed is painted again
