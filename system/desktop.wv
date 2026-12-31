@@ -140,7 +140,8 @@ fn draw_window(w, ev = null) {
     if w.lights { g.stroke(["M-3 0 L3 0", w.full ? "M-3 0 L3 0 M0 -3 L0 3" : "M-2.6 2.6 L2.6 -2.6 M-0.4 -2.8 L2.8 -2.8 L2.8 0.4 M0.4 2.8 L-2.8 2.8 L-2.8 -0.4", "M-2.4 -2.4 L2.4 2.4 M2.4 -2.4 L-2.4 2.4"][i], cx, 20, 1, 1.2, 0x99000000) }
   }
   w.dirty = u.again
-  if !w.min { dmg(w.x, w.y, w.w, w.h) }
+  let q = w.surf.changed()   // only what looks different now goes to the screen
+  if q and !w.min { if w.fx or w.fit != 1 { dmg(w.x, w.y, w.w, w.h) } else { dmg(w.x + q[0], w.y + q[1], q[2], q[3]) } }
 }
 fn focus(w) {
   let old = front()
@@ -1515,7 +1516,7 @@ fn show_times(l) { if !l or l.len() == 0 { return null }
   print("frames {n}  median {round(l[floor(n / 2)], 2)}  p95 {round(l[floor(n * 0.95)], 2)}  worst {round(l[n - 1], 2)} ms")
   l.clear() }
 fn loop() {
-  let last = 0, slow = 0, times = sys.env("WAVY_FRAMES") ? [] : null   // set WAVY_FRAMES to print frame times
+  let last = 0, slow = 0, late = null, moved = 0, times = sys.env("WAVY_FRAMES") ? [] : null   // set WAVY_FRAMES to print frame times
   while true {
     let now = time.now(), wait = 1000 - now % 1000 + 1
     for t in timers { wait = min(wait, t.at - now) }
@@ -1524,11 +1525,18 @@ fn loop() {
     if lock { if lock.moving() { dmg_all()
         wait = 15.5 - (now - last) } }
     else { for w in wins { if w.dirty and !w.min { wait = 15.5 - (now - last) } } }
+    if late { wait = min(wait, 12 - (now - moved)) }
     let events = screen.poll(max(0, wait)), shots = []
     read_answers()
     if events.len() > 0 { idle_since = now }
     for e in events { if lock and ["move", "down", "up", "scroll", "key", "keyup"].has(e.type) { lock_event(e)
         continue }
+      // a mouse reports far more often than the screen can show; apps that draw or select with it still get every step
+      if e.type == "move" and !(mouse.grab and mouse.grab.kind == "app") and !(mouse.hover and !mouse.hover.dead and mouse.hover.view and mouse.hover.view.wants_move) { late = e
+        continue }
+      if late { let m = late
+        late = null
+        on_move(m) }
       match e.type {
         "move" => on_move(e)
         "down" => on_down(e)
@@ -1545,6 +1553,10 @@ fn loop() {
           return null }
       } }
     now = time.now()
+    if late and (now - moved >= 12 or shots.len() > 0) { let m = late
+      late = null
+      moved = now
+      if !lock { on_move(m) } }
     if timers.len() > 0 { let due = timers.filter(fn(t) => t.at <= now)
       if due.len() > 0 { timers = timers.filter(fn(t) => t.at > now)
         for t in due { t.f() } } }
