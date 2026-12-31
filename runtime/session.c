@@ -1,6 +1,10 @@
 // wavy-session: starts the desktop as the normal user on the first console, restarts it if it
 // ever stops, accepts two words ("poweroff", "reboot") from it, looks after Wi-Fi, and checks and changes the password of the
 // desktop user. Runs as root, so it stays small.
+#include <sys/resource.h>
+#include <sys/prctl.h>
+#include <sys/mman.h>
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <grp.h>
@@ -124,9 +128,33 @@ static bool boot_flag(const char *word) {
 }
 
 static void onchild(int s) { (void)s; }
+// When memory is full, moving pages out needs a signal to every processor for each batch. In a virtual machine that is so
+// slow that nothing answers for minutes. This small process sees it coming and ends the largest program instead. It keeps
+// its files open and its own memory locked, because it has to work when there is nothing left to allocate.
+static double number_after(int f, const char *key) { char b[4096]; ssize_t n = f < 0 ? -1 : pread(f, b, sizeof b - 1, 0); if (n <= 0) return -1; b[n] = 0; char *q = strstr(b, key); return q ? strtod(q + strlen(key), NULL) : -1; }
+static double number_in(int pid, const char *name) { char p[64]; snprintf(p, sizeof p, "/proc/%d/%s", pid, name); int f = open(p, O_RDONLY | O_CLOEXEC); double v = number_after(f, ""); if (f >= 0) close(f); return v; }
+static int largest(void) { // among the programs that may be ended, so neither the session nor the desktop
+  DIR *d = opendir("/proc"); if (!d) return 0; struct dirent *e; int pid, found = 0; double most = 0, v;
+  while ((e = readdir(d))) if ((pid = atoi(e->d_name)) > 1 && number_in(pid, "oom_score_adj") >= 0 && (v = number_in(pid, "oom_score")) > most) { most = v; found = pid; }
+  closedir(d); return found;
+}
+static void watch_memory(void) {
+  if (fork()) return;
+  prctl(PR_SET_PDEATHSIG, SIGKILL); keep_alive("-1000"); setpriority(PRIO_PROCESS, 0, -20); mlockall(MCL_CURRENT | MCL_FUTURE);
+  int mem = open("/proc/meminfo", O_RDONLY | O_CLOEXEC), wait = open("/proc/pressure/memory", O_RDONLY | O_CLOEXEC), pid = 0, low = 0, turn = 0; double total = number_after(mem, "MemTotal:"); if (total <= 0) _exit(0);
+  for (;;) {
+    double left = number_after(mem, "MemFree:") + number_after(mem, "Active(file):") + number_after(mem, "Inactive(file):");
+    if (left > total * .2) { pid = low = 0; usleep(400000); continue; }
+    if (!pid || turn++ % 5 == 0) pid = largest(); // known before it is needed
+    low = left < 65536 + total * .015 || (left < total * .1 && number_after(wait, "full avg10=") > 20) ? low + 1 : 0;
+    if (low >= 2 && pid) { kill(pid, SIGKILL); char m[64]; snprintf(m, sizeof m, "out of memory: ended program %d", pid); pid = low = 0; usleep(800000); say(m); }
+    usleep(100000);
+  }
+}
 int main(void) {
   struct sigaction sa = {.sa_handler = onchild}; sigaction(SIGCHLD, &sa, NULL); signal(SIGPIPE, SIG_IGN); signal(SIGHUP, SIG_IGN); signal(SIGINT, SIG_IGN);
   keep_alive("-900"); struct stat st; if (!stat(LOG, &st) && st.st_size > 1 << 20) rename(LOG, LOG ".old");
+  watch_memory();
   int ctl = control(); bool text = boot_flag("wavy.text"); int quick = 0; char line[32]; size_t len = 0; bool longline = false;
   for (;;) {
     double began = now(); pid_t child = start(text); if (child < 0) { sleep(5); continue; }

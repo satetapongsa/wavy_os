@@ -60,6 +60,6 @@ sed -i 's/^#\?rc_parallel=.*/rc_parallel="NO"/; s/^#\?rc_logger=.*/rc_logger="NO
 sed -i 's/^#\?clock=.*/clock="UTC"/' $R/etc/conf.d/hwclock
 echo 'NTPD_OPTS="-N -p pool.ntp.org"' > $R/etc/conf.d/ntpd
 echo 'kill_delay="1"' > $R/etc/conf.d/killprocs   # time for programs to save and stop
-printf 'kernel.printk = 3 4 1 3\nvm.swappiness = 100\nvm.page-cluster = 0\nvm.vfs_cache_pressure = 50\nvm.dirty_background_bytes = 67108864\nvm.dirty_bytes = 268435456\nvm.min_free_kbytes = 65536\nfs.inotify.max_user_watches = 262144\nnet.ipv4.ping_group_range = 0 2147483647\n' > $R/etc/sysctl.d/90-wavy.conf
+printf 'kernel.printk = 3 4 1 3\nvm.swappiness = 100\nvm.page-cluster = 0\nvm.vfs_cache_pressure = 50\nvm.dirty_background_bytes = 67108864\nvm.dirty_bytes = 268435456\nvm.min_free_kbytes = 65536\nvm.watermark_scale_factor = 400\nfs.inotify.max_user_watches = 262144\nnet.ipv4.ping_group_range = 0 2147483647\n' > $R/etc/sysctl.d/90-wavy.conf
 mkdir -p $R/boot $R/media $R/mnt $R/run $R/tmp
 rm -rf $R/var/cache/apk/* $R/dev/*
