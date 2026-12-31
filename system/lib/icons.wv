@@ -64,6 +64,11 @@ let apps = {
     tile(g, x, y, s, 0x2e3440, 0x12151b)
     g.path("R16 24 68 52 7", x, y, k, 0x0b0d11)
     g.stroke("M20 54 L33 54 L40 36 L50 68 L58 46 L63 54 L80 54", x, y, k, 4.4, 0x47e58a) },
+  wifi: fn(g, x, y, s) { let k = s / 100
+    tile(g, x, y, s, 0x1fd3a5, 0x0a6f8f)
+    g.stroke("M20 44 C37 27 63 27 80 44", x, y, k, 6, 0xb0ffffff)
+    g.stroke("M31 56 C42 45 58 45 69 56", x, y, k, 6, 0xe0ffffff)
+    g.path("O50 70 7", x, y, k, 0xffffff) },
   settings: fn(g, x, y, s) { let k = s / 100
     tile(g, x, y, s, 0xb4bac6, 0x6d7482)
     for i in 0..8 { let a = i * math.pi / 4

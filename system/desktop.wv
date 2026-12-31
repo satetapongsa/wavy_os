@@ -246,7 +246,7 @@ fn register(path, user) {
     registry[a.id] = a })
   return q.ok ? null : q.error
 }
-let builtin = ["files", "browser", "surf", "notes", "code", "studio", "terminal", "calendar", "photos", "paint", "calc", "clock", "game", "monitor", "settings"]
+let builtin = ["files", "browser", "surf", "notes", "code", "studio", "terminal", "calendar", "photos", "paint", "calc", "clock", "game", "wifi", "monitor", "settings"]
 fn load_apps() {
   for n in builtin { register("{sys_dir}/apps/{n}.wv", false) }
   scan_user_apps()
@@ -356,7 +356,7 @@ fn draw_dialog(ev = null) {
     y += 20 }
   y = max(y, 74)
   let pick = null
-  if d.field { if u.field(d.field, 82, y, d.w - 104, 30) == "enter" { pick = d.buttons.len() - 1 }
+  if d.field { if u.field(d.field, 82, y, d.w - 104, 30, "", d.secret ? {secret: true} : null) == "enter" { pick = d.buttons.len() - 1 }
     y += 44 }
   let x = d.w - 20, i = d.buttons.len() - 1
   while i >= 0 {
@@ -580,7 +580,7 @@ fn toggle_layout() {
 }
 
 // ================================================================ dock
-let pinned = ["files", "launchpad", "browser", "code", "notes", "studio", "terminal", "calendar", "photos", "settings"]
+let pinned = ["files", "launchpad", "browser", "code", "notes", "studio", "terminal", "calendar", "photos", "wifi", "settings"]
 fn dock_ids() {
   let l = pinned.copy()
   for w in wins { if !w.dead and !l.has(w.app.id) { l.push(w.app.id) } }
@@ -1057,12 +1057,19 @@ fn desk_menu(x, y) {
   open_menu(x, y, [{label: tr("โฟลเดอร์ใหม่", "New Folder"), action: fn() { fs.mkdir(core.join(core.home + "/Desktop", core.free_name(core.home + "/Desktop", tr("โฟลเดอร์ใหม่", "New Folder"))))
       desk_scan() }}, {label: tr("เปิดเทอร์มินัล", "Open Terminal"), action: fn() { new_window(registry.terminal) }}, {sep: true}].extend(sizes).extend([{sep: true}, {label: tr("เปลี่ยนภาพพื้นหลัง…", "Change Wallpaper…"), action: fn() { launch("settings", "wallpaper") }}, {label: tr("ขนาดเมนูและตัวหนังสือ…", "Menu and Text Size…"), action: fn() { launch("settings", "display") }}, {label: tr("ตั้งค่า…", "Settings…"), action: fn() { launch("settings") }}]))
 }
+// From another disk: small things are copied over and then removed; anything that takes long is left where it is
+fn move_over(from, to) { if fs.info(to) { return false }
+  let size = fs.info(from)
+  if !size or size.kind != "file" or size.size > 50000000 { return false }
+  let job = sys.spawn(["mv", "-n", "-T", "--", from, to]), t0 = time.now()
+  while !job.done() and time.now() - t0 < 4000 { time.sleep(4) }
+  return job.done() and job.code() == 0 and fs.info(from) == null }
 // Trash keeps where each item came from so it can be put back
 fn move_to_trash(paths) {
   let bin = core.home + "/.Trash", log = json.parse(fs.read(bin + "/.origins.json") ?? "") ?? {}, ok = true
   if !fs.exists(bin) { fs.mkdir(bin) }
   for p in paths { let n = core.free_name(bin, core.base_name(p))
-    if fs.rename(p, core.join(bin, n)) { log[n] = p } else { ok = false
+    if fs.rename(p, core.join(bin, n)) or move_over(p, core.join(bin, n)) { log[n] = p } else { ok = false
       notify(tr("ย้ายไม่ได้", "Could not move"), "{core.base_name(p)}: {fs.error()}", "files") } }
   fs.write(bin + "/.origins.json", json.str(log))
   check_trash()
