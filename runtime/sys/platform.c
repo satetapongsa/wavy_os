@@ -52,6 +52,7 @@ static int preferred(void) { // the size VirtualBox suggests, unless it is just 
   for (int i = 0; i < nmodes; i++) if (best < 0 || modes[i].hdisplay > modes[best].hdisplay) best = i;
   return best;
 }
+static double again; static int agains; // when to move the picture once more, see setagain
 static bool setmode(int i) {
   struct drm_mode_modeinfo m = modes[i]; struct drm_mode_create_dumb d = {.width = m.hdisplay, .height = m.vdisplay, .bpp = 32};
   if (xio(DRM_IOCTL_MODE_CREATE_DUMB, &d)) return false;
@@ -59,10 +60,10 @@ static bool setmode(int i) {
   if (xio(DRM_IOCTL_MODE_ADDFB, &f)) { xio(DRM_IOCTL_MODE_DESTROY_DUMB, &dd); return false; }
   uint8_t *p = xio(DRM_IOCTL_MODE_MAP_DUMB, &mp) ? MAP_FAILED : mmap(NULL, d.size, PROT_READ | PROT_WRITE, MAP_SHARED, drm, mp.offset);
   struct drm_mode_crtc c = {.crtc_id = crtc, .fb_id = f.fb_id, .set_connectors_ptr = (uintptr_t)&conn, .count_connectors = 1, .mode = m, .mode_valid = 1};
-  if (p != MAP_FAILED) memset(p, 0, d.size);
+  if (p != MAP_FAILED) { if (scan && back && m.hdisplay == W && m.vdisplay == H) for (int y = 0; y < H; y++) memcpy(p + (size_t)y * d.pitch, back->px + (size_t)y * W, (size_t)W * 4); else memset(p, 0, d.size); }
   if (p == MAP_FAILED || xio(DRM_IOCTL_MODE_SETCRTC, &c)) { if (p != MAP_FAILED) munmap(p, d.size); xio(DRM_IOCTL_MODE_RMFB, &f.fb_id); xio(DRM_IOCTL_MODE_DESTROY_DUMB, &dd); return false; }
   if (scan) { munmap(scan, mapsize); xio(DRM_IOCTL_MODE_RMFB, &fbid); dd.handle = dumbh; xio(DRM_IOCTL_MODE_DESTROY_DUMB, &dd); }
-  scan = p; mapsize = d.size; fbid = f.fb_id; dumbh = d.handle; pitch = d.pitch; W = m.hdisplay; H = m.vdisplay; curmode = i; dirtyok = true; return true;
+  scan = p; mapsize = d.size; fbid = f.fb_id; dumbh = d.handle; pitch = d.pitch; W = m.hdisplay; H = m.vdisplay; curmode = i; dirtyok = true; again = wv_now() + .4; agains = 2; return true;
 }
 static void setupcursor(void) {
   struct drm_mode_create_dumb d = {.width = 64, .height = 64, .bpp = 32}; if (xio(DRM_IOCTL_MODE_CREATE_DUMB, &d)) return;
@@ -251,10 +252,19 @@ FN(s_cursor) { STR(0, n); const char *k[5] = {"arrow", "hand", "text", "resize",
 FN(s_layout) { if (argc) { STR(0, l); thai = !strcmp(l->s, "th"); } return wv_cstr(thai ? "th" : "us"); }
 FN(s_caps) { return V_BOOL(caps); }
 FN(s_num) { return V_BOOL(numlock); }
+// A new size reaches VirtualBox on two ways. Now and then one of them combines the new line length with the old place of the
+// picture, which then stays skewed; sending the same values again is ignored. Moving to another piece of screen memory of
+// the same size is not, so that is done shortly after every change.
+static void setagain(void) {
+  if (!again || wv_now() < again) return;
+  int left = agains - 1; if (setmode(curmode)) { showcursor(); movecursor(); dirty(0, 0, W, H); }
+  agains = left; again = left > 0 ? wv_now() + 1 : 0;
+}
 FN(s_poll) { // wait up to `ms` for input or program output; returns a list of events
   NUM(0, ms); queue = wv_list(); struct pollfd p[MAXDEV + 80]; int n = 0;
   if (headless) { p[n++] = (struct pollfd){0, POLLIN, 0}; hread(); if (hlen) { double left = (hwait - wv_now()) * 1000; if (left < 0) left = 0; if (left < ms) ms = left + .5; n = 0; } }
   else { if (wv_now() - lastscan > 2) { lastscan = wv_now(); scandev(); } for (int i = 0; i < ndev; i++) p[n++] = (struct pollfd){dev[i].fd, POLLIN, 0}; if (uev >= 0) p[n++] = (struct pollfd){uev, POLLIN, 0}; }
+  if (again) { double left = (again - wv_now()) * 1000; if (left < ms) ms = left < 0 ? 0 : left; }
   sys_reap(); n += sys_pollfds(p + n, 64); if (AS_LIST(V_OBJ(queue))->count || moved) ms = 0;
   poll(p, n, ms < 0 ? 0 : ms > 2000 ? 2000 : (int)ceil(ms)); sys_collect(p, n);
   if (headless) hread();
@@ -263,6 +273,7 @@ FN(s_poll) { // wait up to `ms` for input or program output; returns a list of e
     if (uev >= 0) { char b[4096]; ssize_t k; bool hot = false; while ((k = recv(uev, b, sizeof b - 1, 0)) > 0) { b[k] = 0; if (memmem(b, k, "SUBSYSTEM=drm", 13)) hot = true; }
       if (hot && !told) { int ow = W, oh = H; if (probe()) { int i = -1; for (int j = 0; j < nmodes; j++) if (modes[j].type & DRM_MODE_TYPE_PREFERRED) { i = j; break; } if (i >= 0 && (modes[i].hdisplay != ow || modes[i].vdisplay != oh) && setmode(i)) { afterresize(); event("resize"); } } } }
     if (moved) movecursor();
+    setagain();
   }
   if (headless) for (int i = 0; i < queue->count; i++) if (wv_equal(wv_get(AS_MAP(queue->v[i]), "type"), wv_cstr("resize"))) afterresize();
   flushmove(); if (wheel || wheelx) { ObjMap *m = event("scroll"); wv_set(m, "dy", V_NUM(-wheel)); wv_set(m, "dx", V_NUM(wheelx)); mods(m); wheel = wheelx = 0; }
