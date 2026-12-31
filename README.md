@@ -129,7 +129,7 @@ This creates `dist/WavyOS.ova` and `dist/WavyOS.iso`. The language tests run fir
 |---|---|
 | `runtime/` | The Wavy language runtime, drawing and hardware access, written in C |
 | `xhost/` | Shows X11 programs such as the browser in Wavy windows |
-| `tools/` | The wallpaper generator, the clipboard shared with the host, the reader for the administrator view of Files and the Wi-Fi helper for Windows |
+| `tools/` | The wallpaper generator, the clipboard shared with the host, the reader for the administrator view of Files, and the Wi-Fi helper for Windows with its counterpart inside |
 | `system/` | The desktop, apps and libraries, written in Wavy |
 | `kernel/` | Kernel configuration |
 | `rootfs/` | System configuration files |

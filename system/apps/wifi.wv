@@ -7,6 +7,7 @@ use network
 let app = {id: "wifi", name: "ตรวจจับไวไฟ", name_en: "Wi-Fi Scanner", w: 960, h: 640, min_w: 760, min_h: 520, single: true}
 let tr = core.tr
 let COLORS = [0x0a7aff, 0xf7821b, 0x34b858, 0x8e5cf7, 0xf0529c, 0x12a5a8, 0xf4503f, 0xc79a00, 0x5b7cff, 0x9a6b3f], MOST = 200, PAST = 60
+let TOOL = (sys.env("WAVY_SYS") ?? "/system") + "/bin/wavy-hostwifi"
 let RANGE = [[2400, 2485], [5160, 5895], [5945, 7125]]
 
 fn channel(f) => f == 2484 ? 14 : f < 2500 ? floor((f - 2407) / 5) : f < 5945 ? floor((f - 5000) / 5) : floor((f - 5950) / 5)
@@ -61,7 +62,7 @@ type Scanner {
       self.job = null
       self.read_host(ok ? a : "", now)
       return true }
-    self.job = sys.spawn(["VBoxControl", "--nologo", "guestproperty", "enumerate", "--patterns", "/Wavy/Wifi/*"])
+    self.job = sys.spawn([TOOL])
     return false }
   fn read_card(a) { let l = []
     for q in a.split("\n").slice(1, MOST + 1) { let p = q.split("\t")
@@ -69,11 +70,8 @@ type Scanner {
         if s { l.push(s) } } }
     self.take(l, time.now()) }
   fn read_host(a, now) { let m = {}
-    for l in a.sub(0, 60000).split("\n") { if !l.starts("Name: /Wavy/Wifi/") { continue }
-      let i = l.find(", value: ") ?? -1
-      if i < 0 { continue }
-      let v = l.sub(i + 9), j = v.find(", timestamp") ?? -1
-      m[l.sub(17, i)] = j < 0 ? v : v.sub(0, j) }
+    for l in a.sub(0, 60000).split("\n") { let i = l.find("=") ?? -1
+      if i > 0 { m[l.sub(0, i)] = l.sub(i + 1) } }
     let info = (m.Info ?? "").split("|"), gen = info[0], n = info.len() == 3 ? num(info[1]) : null
     if n == null or gen == "" or n < 0 or n > 40 { if now - self.fresh > 15000 { self.source = "none"
         self.nets = [] }
@@ -125,15 +123,16 @@ type Scanner {
       if out == null or load < low { out = ch
         low = load } }
     return out }
-  fn meter(u, x, y, w, h, s) { let g = u.g, c = core.c, cx = x + w / 2, r = 62, cy = y + 76, v = power(s.level), col = tint(s.level)
+  fn meter(u, x, y, w, h, s) { let g = u.g, c = core.c, cx = x + w / 2, small = h < 200, r = 62, cy = small ? y + 40 : y + 76, v = power(s.level), col = tint(s.level)
     g.rect(x, y, w, h, 12, c.card)
-    for i in 0..31 { let a = math.pi * (1 + i / 30), on = i / 30 <= v
-      g.line(cx + math.cos(a) * (r - 12), cy + math.sin(a) * (r - 12), cx + math.cos(a) * r, cy + math.sin(a) * r, 3.4, on ? col : c.press) }
+    if !small { for i in 0..31 { let a = math.pi * (1 + i / 30), on = i / 30 <= v
+      g.line(cx + math.cos(a) * (r - 12), cy + math.sin(a) * (r - 12), cx + math.cos(a) * r, cy + math.sin(a) * r, 3.4, on ? col : c.press) } }
     g.text(cx, cy - 16, s.level, 30, c.text, 700, 1)
     g.text(cx, cy + 8, "dBm  ·  " + words(s.level), 12, col, 600, 1)
     g.text(cx, cy + 30, gfx.fit(s.name, w - 28, 14, 600), 14, c.text, 600, 1)
     let rows = [[tr("ช่อง", "Channel"), "{channel(s.freq)}  ·  {band_name(band(s.freq))}  ·  " + tr("กว้าง ", "") + s.wide + " MHz"], [tr("ป้องกัน", "Security"), guard_name(s.kind)], [tr("ตัวส่ง", "Station"), s.id]], ry = cy + 46
-    for q in rows { g.text(x + 16, ry + 9, q[0], 12, c.text3)
+    for q in rows { if ry + 18 > y + h - 4 { return null }
+      g.text(x + 16, ry + 9, q[0], 12, c.text3)
       g.text(x + w - 16, ry + 9, q[1], 12, q[0] == rows[1][0] and (s.kind == "open" or s.kind == "wep") ? c.red : c.text, 500, 2)
       ry += 18 }
     // how it changed; walk around and watch it rise or fall
@@ -157,11 +156,18 @@ type Scanner {
     for ch in b == 0 ? [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13] : b == 1 ? [36, 44, 52, 60, 100, 108, 116, 124, 132, 140, 149, 157, 165] : [1, 33, 65, 97, 129, 161, 193, 225] { g.text(at((b == 0 ? 2407 : b == 1 ? 5000 : 5950) + ch * 5), y + h - 12, ch, 10.5, c.text3, 400, 1) }
     let l = self.nets.filter(fn(s) => band(s.freq) == b).slice(0, 60)
     l.sort(fn(p, q) => p.id == self.sel ? false : q.id == self.sel ? true : p.level >= q.level)
+    let names = []   // where names stand already; the strongest come first and the others go without
     for s in l { let a = max(gx, at(s.center - s.wide / 2 - 1)), z = min(gx + gw, at(s.center + s.wide / 2 + 1)), top = gh * max(0.04, power(s.level)), on = s.id == self.sel, base = gy + gh, k = (z - a) * 0.18
       let d = "M{round(a, 1)} {base} C{round(a + k * 0.6, 1)} {base} {round(a + k * 0.5, 1)} {round(base - top, 1)} {round(a + k * 1.6, 1)} {round(base - top, 1)} L{round(z - k * 1.6, 1)} {round(base - top, 1)} C{round(z - k * 0.5, 1)} {round(base - top, 1)} {round(z - k * 0.6, 1)} {base} {round(z, 1)} {base}"
       g.path(d + " Z", 0, 0, 1, gfx.alpha(s.color, on ? 0.42 : 0.14))
       g.stroke(d, 0, 0, 1, on ? 2.4 : 1.3, s.color)
-      if on or (z - a) > 40 { g.text(clamp((a + z) / 2, gx + 44, gx + gw - 44), base - top - 8, gfx.fit(s.name, 110, 10.5), 10.5, s.color, on ? 700 : 500, 1) } } }
+      names.push([s, on, clamp((a + z) / 2, gx + 44, gx + gw - 44), base - top - 8]) }
+    let used = []
+    names.sort(fn(p, q) => p[1] != q[1] ? p[1] : p[0].level >= q[0].level)
+    for q in names { let nw = min(110, gfx.measure(q[0].name, 10.5)) / 2 + 3
+      if used.len() > 12 or used.find(fn(o) => abs(o[0] - q[2]) < o[1] + nw and abs(o[2] - q[3]) < 13) != null { continue }
+      used.push([q[2], nw, q[3]])
+      g.text(q[2], q[3], gfx.fit(q[0].name, 110, 10.5), 10.5, q[0].color, q[1] ? 700 : 500, 1) } }
   fn explain(u, x, y, w) { let c = core.c, s = self.source, vm = (fs.read("/sys/class/dmi/id/product_name") ?? "").has("VirtualBox")
     let q = s == "wait" ? [tr("กำลังฟังคลื่น…", "Listening…"), ""] : s == "off" ? [tr("ไวไฟของเครื่องหลักปิดอยู่", "Wi-Fi is off on the host computer"), tr("เปิดไวไฟใน Windows แล้วรายการจะขึ้นมาเอง", "Turn it on in Windows and the list fills by itself.")] : s == "denied" ? [tr("Windows ยังไม่อนุญาต", "Windows does not allow it yet"), tr("เปิด Settings > Privacy & security > Location ใน Windows เพราะรายชื่อไวไฟบอกตำแหน่งได้ แล้วเปิดตัวช่วยอีกครั้ง", "Turn on Settings > Privacy & security > Location in Windows, since nearby networks reveal where you are. Then start the helper again.")] : s == "nocard" ? [tr("เครื่องหลักไม่มีการ์ดไวไฟ", "The host computer has no Wi-Fi card"), tr("เสียบอุปกรณ์ไวไฟแบบยูเอสบี", "Plug in a USB Wi-Fi adapter.")] : network.wifi.kind == "off" ? [tr("ไวไฟปิดอยู่", "Wi-Fi is off"), tr("เปิดได้ในการตั้งค่า > เครือข่าย", "Turn it on in Settings > Network.")] : [tr("ยังไม่มีอะไรรับคลื่น", "Nothing here can hear Wi-Fi"), vm ? tr("เครื่องเสมือนมองไม่เห็นการ์ดไวไฟของ Windows ตรง ๆ เลือกได้สองทาง\n\n1. เปิดเครื่องนี้ด้วยไฟล์ start-wavy.cmd ในโฟลเดอร์ tools\\host ของโปรเจกต์ ตัวช่วยจะส่งรายการไวไฟรอบตัวเข้ามา\n\n2. เสียบอุปกรณ์ไวไฟแบบยูเอสบี แล้วเลือกเมนู Devices > USB ของ VirtualBox จะค้นหาและเชื่อมต่อได้จากในนี้เลย", "A virtual machine cannot see the Wi-Fi card of Windows directly. There are two ways:\n\n1. Start this machine with start-wavy.cmd in the tools\\host folder of the project. The helper sends in what Windows hears.\n\n2. Plug in a USB Wi-Fi adapter and choose it in the Devices > USB menu of VirtualBox. Then you can scan and connect from in here.") : tr("เสียบอุปกรณ์ไวไฟแบบยูเอสบี แล้วรายการจะขึ้นมาเอง", "Plug in a USB Wi-Fi adapter and the list fills by itself.")]
     icons.glyph(u.g, "wifi", x + w / 2 - 30, y, 60, c.text3)
@@ -174,10 +180,10 @@ type Scanner {
     if nb != self.band { self.band = nb
       self.scroll.y = 0 }
     let from = self.source == "card" ? tr("ฟังด้วยการ์ดไวไฟของเครื่องนี้", "Heard by the adapter of this computer") : self.source == "host" ? tr("ฟังด้วยการ์ดไวไฟของ Windows", "Heard by the Wi-Fi card of Windows") : ""
-    u.text(330, 66, gfx.fit(from == "" ? "" : tr("พบ {self.nets.len()} สถานี  ·  ", "{self.nets.len()} stations  ·  ") + from, w - 330 - 180, 12.5), 12.5, c.text2)
+    u.text(330, 66, gfx.fit(from == "" ? "" : tr("พบ {self.nets.len()} สถานี  ·  ", "{self.nets.len()} stations  ·  ") + from, w - 330 - (self.source == "card" ? 180 : 16), 12.5), 12.5, c.text2)
     if self.source == "card" and u.button(w - 164, 51, 150, 30, tr("เลือกเครือข่ายเพื่อต่อ", "Connect…"), "primary") { core.hooks.launch("settings", "network") }
     if self.nets.len() == 0 { return self.explain(u, 40, 150, w - 80) }
-    let sel = self.nets.find(fn(s) => s.id == self.sel), side = 270, sh = min(210, floor(h * 0.34)), top = 92, lh = h - top - sh - 24, lw = w - side - 38
+    let sel = self.nets.find(fn(s) => s.id == self.sel), side = 270, sh = h < 480 ? 128 : min(210, floor(h * 0.34)), top = 92, lh = h - top - sh - 24, lw = w - side - 38
     // the list
     g.rect(14, top, lw, lh, 12, c.card)
     let cx = 14 + lw

@@ -26,7 +26,7 @@ find $R/usr/lib/firefox/browser/defaults $R/usr/lib/firefox/distribution -type f
 mkdir -p $R/system/bin $R/system/fonts
 cp -r /src/system/. $R/system/
 cp "/src/docs/คู่มือภาษา Wavy.md" $R/system/welcome/
-cp /out/wavy-xhost /out/wavy-hostclip /pictures/wavy-rootview /out/wavy /out/wavy-session /out/wavy-clock /pictures/wavy-wallpaper $R/system/bin/
+cp /out/wavy-xhost /out/wavy-hostclip /pictures/wavy-rootview /pictures/wavy-hostwifi /out/wavy /out/wavy-session /out/wavy-clock /pictures/wavy-wallpaper $R/system/bin/
 rm -rf $R/system/wallpapers && cp -r /pictures/wallpapers $R/system/
 cp -L /usr/share/fonts/inter/InterVariable.ttf /usr/share/fonts/noto/NotoSansThai-Regular.ttf /usr/share/fonts/noto/NotoSansThai-Medium.ttf /usr/share/fonts/noto/NotoSansThai-SemiBold.ttf /usr/share/fonts/noto/NotoSansThai-Bold.ttf /usr/share/fonts/jetbrains-mono/JetBrainsMono-Regular.ttf /usr/share/fonts/jetbrains-mono/JetBrainsMono-Bold.ttf $R/system/fonts/
 chown -R 0:0 $R/system
