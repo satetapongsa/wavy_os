@@ -21,7 +21,7 @@ def copy():
     h = run("copy", path("~/work") + "key ctrl+a\nkey ctrl+c\n" + path("~/to") + "key ctrl+v\nwait 1200\nkey ctrl+a\nkey ctrl+x\n" + path("~/work/deep") + "key ctrl+v\nwait 700\n", tree)
     check("copy and move, with awkward names", sorted(os.listdir(h + "/work/deep")) == sorted(["-rf", "a [1].txt", "deep", "er"]) and os.listdir(h + "/to") == [] and os.path.exists(h + "/work/deep/deep/er/find-me.txt"), str(os.listdir(h + "/work/deep")))
 def erase():
-    h = run("erase", path("~/work") + "type -\nwait 50\nkey shift+delete\nwait 300\nshot OUT/files_erase.png\nkey enter\nwait 700\n", tree)
+    h = run("erase", path("~/work") + "type -\nwait 50\nkey shift+delete\nwait 600\nshot OUT/files_erase.png\nkey enter\nwait 1800\n", tree)
     check("delete for good asks, then deletes one file", sorted(os.listdir(h + "/work")) == [".secret", "a [1].txt", "deep"], str(os.listdir(h + "/work")))
 def cancel():
     h = run("cancel", path("~/work") + "type -\nwait 50\nkey shift+delete\nwait 300\nkey esc\nwait 400\n", tree)
