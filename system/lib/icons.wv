@@ -64,6 +64,13 @@ let apps = {
     tile(g, x, y, s, 0x2e3440, 0x12151b)
     g.path("R16 24 68 52 7", x, y, k, 0x0b0d11)
     g.stroke("M20 54 L33 54 L40 36 L50 68 L58 46 L63 54 L80 54", x, y, k, 4.4, 0x47e58a) },
+  downloads: fn(g, x, y, s) { let k = s / 100
+    tile(g, x, y, s, 0x3b82f6, 0x1b4ed8)
+    let cx = x + 50 * k
+    g.rect(cx - 6 * k, y + 20 * k, 12 * k, 24 * k, 3 * k, 0xffffff)
+    g.line(cx, y + 58 * k, cx - 16 * k, y + 42 * k, 5 * k, 0xffffff)
+    g.line(cx, y + 58 * k, cx + 16 * k, y + 42 * k, 5 * k, 0xffffff)
+    g.rect(x + 28 * k, y + 66 * k, 44 * k, 8 * k, 3 * k, 0xd2ffffff) },
   nettest: fn(g, x, y, s) { let k = s / 100
     tile(g, x, y, s, 0x4cd0a0, 0x0a7f8f)
     let cx = x + 50 * k, cy = y + 62 * k, r = 30 * k

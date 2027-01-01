@@ -9,6 +9,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versions: [S
 - Files: the whole file system, hidden files, search through all subfolders, details with owner and rights, sorting, typed paths, ZIP, tar and single compressed files, deleting for good, and a read-only administrator view
 - Wi-Fi scanner: networks around with channel, signal over time, protection and a picture of the air; a helper for Windows feeds it in VirtualBox
 - Network Test: download and upload speed, ping with jitter and lost packets to your router or a host you choose, and a live watch of the latency
+- Downloads: fetch several files at once into a holding folder, check each one there (real type against its name, whether it is a program, a script, an archive or has macros, size and SHA-256), and move it into Downloads only when you keep it
 - `fs.scan`, `fs.info` and `fs.chmod` in the language
 - Size of menus, text and windows for the whole system, from 0% to 200%, in Settings > Display
 - Terminal text size with `Ctrl` and `+`, `-` or `0`, from the menu, or with `Ctrl` and the mouse wheel

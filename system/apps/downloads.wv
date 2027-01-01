@@ -1,0 +1,166 @@
+// Downloads with a look first: it fetches files into a holding folder that is not your Downloads, checks each one there —
+// its real type against its name, whether it is a program, a script, an archive or a document with macros, its size and its
+// SHA-256 — and only moves it into Downloads when you choose to keep it. It runs no file it fetches; it only reads them to check.
+use core
+use icons
+use ui as uilib
+let app = {id: "downloads", name: "ดาวน์โหลด", name_en: "Downloads", w: 840, h: 600, min_w: 620, min_h: 430, single: true}
+let tr = core.tr
+let QDIR = core.home + "/.wavy-downloads", DEST = core.home + "/Downloads", UA = "WavyOS"
+let EXEC_EXT = ["exe", "msi", "scr", "bat", "cmd", "com", "ps1", "vbs", "vbe", "wsf", "jar", "run", "bin", "apk", "deb", "rpm", "dmg", "app", "cpl", "lnk", "gadget"]
+let SCRIPT_EXT = ["sh", "bash", "bat", "cmd", "ps1", "vbs", "js", "jse", "py", "pl", "rb", "php"]
+let MACRO_EXT = ["docm", "xlsm", "pptm", "dotm", "xltm"]
+let ARCHIVE_EXT = ["zip", "tar", "gz", "tgz", "bz2", "xz", "7z", "rar", "zst", "cab", "iso"]
+let SAFE_EXT = ["jpg", "jpeg", "png", "gif", "webp", "bmp", "svg", "pdf", "txt", "md", "csv", "mp3", "mp4", "wav", "ogg", "webm", "mkv", "mov", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "odt", "json", "xml"]
+let CHECK = "f=$(file -b -- \"$1\" 2>/dev/null); m=$(file -b --mime-type -- \"$1\" 2>/dev/null); s=$(stat -c %s -- \"$1\" 2>/dev/null); h=$(sha256sum -- \"$1\" 2>/dev/null | cut -d' ' -f1); printf '%s\n%s\n%s\n%s\n' \"$f\" \"$m\" \"$s\" \"$h\""
+
+fn is_http(u) => u.starts("http://") or u.starts("https://")
+fn ext_of(name) { let p = name.split(".")
+  return p.len() > 1 ? p.last().lower() : "" }
+fn clean_name(url) { let u = url.split("#")[0].split("?")[0], parts = u.split("/")
+  let n = parts.len() > 0 ? parts.last() : "", out = ""
+  for ch in n.chars() { if ch != "/" and ch != "\\" and ch.byte(0) >= 32 { out += ch } }
+  while out.starts(".") { out = out.sub(1) }
+  out = out.trim()
+  if out == "" { out = "download" }
+  return out.len() > 120 ? out.sub(0, 120) : out }
+fn verdict(it) { let e = it.ext, d = (it.desc ?? "").lower(), m = it.mime ?? ""
+  let exe = EXEC_EXT.has(e) or m == "application/x-dosexec" or m == "application/x-executable" or m == "application/x-sharedlib" or m == "application/x-mach-binary" or d.has("executable") or d.has("elf ") or d.has("pe32") or d.has("mach-o")
+  let script = SCRIPT_EXT.has(e) or d.has("shell script") or d.has("script text executable") or d.has("script, ascii")
+  let macro = MACRO_EXT.has(e)
+  let archive = ARCHIVE_EXT.has(e) or d.has("archive") or m.has("zip") or m.has("compress")
+  if exe and (SAFE_EXT.has(e) or e == "") { return ["risky", tr("อันตราย: เป็นโปรแกรมรันได้แต่ตั้งชื่อเป็น .{e}", "Danger: a program disguised as .{e}")] }
+  if exe { return ["risky", tr("โปรแกรมรันได้ — เปิดเฉพาะที่เชื่อถือจริง", "A runnable program — open only if you truly trust it")] }
+  if script { return ["risky", tr("สคริปต์สั่งงานเครื่อง — อ่านก่อนรัน", "A script that runs commands — read it before running")] }
+  if macro { return ["warn", tr("เอกสารมีมาโคร — เปิดแบบปิดมาโคร", "Document with macros — open with macros disabled")] }
+  if archive { return ["warn", tr("ไฟล์บีบอัด — แตกแล้วตรวจข้างในอีกที", "An archive — extract and check what is inside")] }
+  return ["ok", tr("ดูปลอดภัย · {it.desc ?? "ไฟล์"}", "Looks safe · {it.desc ?? "file"}")] }
+
+type Downloads {
+  fn init(win, arg) { self.win = win
+    self.interval = 2000
+    self.urlf = uilib.field_state()
+    self.items = []
+    self.scroll = {y: 0}
+    self.msg = null
+    if arg and is_http(str(arg)) { self.urlf.text = str(arg)
+      self.add() }
+    win.ui.focus = self.urlf }
+  fn add() { let text = self.urlf.text.trim()
+    if text == "" { return null }
+    let urls = text.split(" ").filter(fn(u) => u.trim() != ""), any = false
+    if !fs.exists(QDIR) { fs.mkdir(QDIR) }
+    for u in urls { let url = u.trim()
+      if !is_http(url) { self.msg = tr("รับเฉพาะลิงก์ http:// หรือ https://", "Only http:// or https:// links")
+        continue }
+      let name = core.free_name(QDIR, clean_name(url)), path = core.join(QDIR, name)
+      let it = {url, name, ext: ext_of(name), path, state: "down", size: -1, got: 0, speed: 0, lastgot: 0, lastt: time.now(), desc: null, mime: null, sha: "", rank: "", reason: ""}
+      it.job = sys.spawn(["curl", "-sS", "--fail", "-L", "--proto", "=http,https", "--proto-redir", "=http,https", "--max-time", "1800", "-A", UA, "-o", path, url])
+      it.head = sys.spawn(["curl", "-sI", "-L", "--proto", "=http,https", "--proto-redir", "=http,https", "--max-time", "25", "-A", UA, url])
+      self.items.push(it)
+      any = true }
+    if any { self.urlf.text = ""
+      self.msg = null
+      self.interval = 250
+      self.win.next_tick = 0 } }
+  fn read_head(it) { if !it.head { return null }
+    if !it.head.done() { return null }
+    for l in it.head.read().split("\n") { let low = l.lower()
+      if low.starts("content-length:") { it.size = num(l.split(":")[1].trim()) ?? -1 } }
+    it.head = null }
+  fn tick(now) { let busy = false
+    for it in self.items {
+      if it.state == "down" { busy = true
+        self.read_head(it)
+        let st = fs.stat(it.path)
+        it.got = st ? (st.size ?? 0) : 0
+        let dt = now - it.lastt
+        if dt > 0.4 { it.speed = max(0, (it.got - it.lastgot) / dt)
+          it.lastgot = it.got
+          it.lastt = now }
+        if it.job.done() { if it.job.code() == 0 and fs.exists(it.path) { it.state = "check"
+            it.job = sys.spawn(["sh", "-c", CHECK, "sh", it.path]) }
+          else { it.state = "fail"
+            it.reason = it.job.read().trim() } } }
+      else if it.state == "check" { busy = true
+        if it.job.done() { let p = it.job.read().split("\n")
+          it.desc = p.len() > 0 ? p[0] : ""
+          it.mime = p.len() > 1 ? p[1] : ""
+          it.got = p.len() > 2 ? (num(p[2]) ?? it.got) : it.got
+          it.size = it.got
+          it.sha = p.len() > 3 ? p[3] : ""
+          let v = verdict(it)
+          it.rank = v[0]
+          it.reason = v[1]
+          it.state = "done" } } }
+    if !busy { self.interval = 2000 }
+    self.win.redraw()
+    return busy }
+  fn keep(it) { if !fs.exists(DEST) { fs.mkdir(DEST) }
+    let to = core.join(DEST, core.free_name(DEST, it.name))
+    if fs.rename(it.path, to) { self.drop(it)
+      core.hooks.notify(tr("เก็บไฟล์แล้ว", "Saved"), it.name, "downloads") }
+    else { let j = sys.spawn(["mv", "-n", "--", it.path, to])   // another disk
+      it.state = "moving"
+      it.job = j } }
+  fn discard(it) { if it.job and (it.state == "down" or it.state == "moving") { it.job.kill() }
+    if fs.exists(it.path) { fs.remove(it.path) }
+    self.drop(it) }
+  fn drop(it) { self.items = self.items.filter(fn(x) => x.path != it.path) }
+  fn closing() { for it in self.items { if it.job and (it.state == "down" or it.state == "check") { it.job.kill() } } }
+  fn can_close() { return true }
+  // ---- drawing
+  fn chip(u, x, y, rank) { let c = core.c, g = u.g
+    let col = rank == "ok" ? c.green : rank == "warn" ? c.orange : c.red
+    let tx = rank == "ok" ? tr("ปลอดภัย", "Safe") : rank == "warn" ? tr("ระวัง", "Caution") : tr("เสี่ยง", "Risky")
+    let w = gfx.measure(tx, 11, 700) + 18
+    g.rect(x, y, w, 20, 6, gfx.alpha(col, 38))
+    g.text(x + w / 2, y + 10, tx, 11, col, 700, 1)
+    return w }
+  fn row(u, it, x, y, w) { let c = core.c, g = u.g
+    g.rect(x, y, w, 72, 10, c.card)
+    let rank = it.state == "done" ? it.rank : it.state == "fail" ? "risky" : "ok"
+    icons.glyph(g, it.state == "fail" ? "close" : "download", x + 16, y + 14, 18, it.state == "done" ? (it.rank == "ok" ? c.green : it.rank == "warn" ? c.orange : c.red) : it.state == "fail" ? c.red : c.accent)
+    g.text(x + 44, y + 21, gfx.fit(it.name, w - 230, 13.5, 600), 13.5, c.text, 600)
+    let bx = x + w - 150
+    if it.state == "down" { let total = it.size > 0 ? it.size : 0
+      g.rect(x + 44, y + 38, w - 180, 8, 4, c.press)
+      if total > 0 { g.rect(x + 44, y + 38, round((w - 180) * clamp(it.got / total, 0, 1)), 8, 4, c.accent) }
+      else { let t = (time.now() * 120) % (w - 180)
+        g.rect(x + 44 + t, y + 38, 60, 8, 4, c.accent) }
+      g.text(x + 44, y + 58, core.size_text(it.got) + (total > 0 ? " / " + core.size_text(total) : "") + "  ·  " + core.size_text(it.speed) + "/s", 11.5, c.text3)
+      if u.button(x + w - 96, y + 22, 80, 28, tr("ยกเลิก", "Cancel")) { self.discard(it) } }
+    else if it.state == "check" { g.text(x + 44, y + 45, tr("กำลังตรวจไฟล์…", "Checking the file…"), 12.5, c.text2) }
+    else if it.state == "moving" { g.text(x + 44, y + 45, tr("กำลังย้าย…", "Moving…"), 12.5, c.text2) }
+    else if it.state == "fail" { g.text(x + 44, y + 42, tr("ดาวน์โหลดไม่สำเร็จ", "Download failed"), 12.5, c.red, 500)
+      g.text(x + 44, y + 59, gfx.fit(it.reason == "" ? it.url : it.reason, w - 180, 11), 11, c.text3)
+      if u.button(x + w - 96, y + 22, 80, 28, tr("ลบ", "Remove"), "danger") { self.discard(it) } }
+    else { let cw = self.chip(u, x + 44, y + 34, it.rank)
+      g.text(x + 44 + cw + 8, y + 44, gfx.fit(it.reason, w - 210 - cw, 12), 12, c.text2)
+      g.text(x + 44, y + 61, core.size_text(it.got) + (it.sha != "" ? "  ·  SHA-256 " + it.sha.sub(0, 12) : ""), 10.5, c.text3)
+      if u.button(x + w - 178, y + 22, 78, 28, tr("ลบ", "Discard")) { self.discard(it) }
+      if u.button(x + w - 92, y + 22, 78, 28, tr("เก็บ", "Keep"), it.rank == "risky" ? "plain" : "primary") { self.keep(it) } } }
+  fn draw(u) { let g = u.g, c = core.c, w = u.w, h = u.h, x = 16, cw = w - 32
+    g.fill(0, 0, w, h, c.bg)
+    u.titlebar(core.hooks.app_name(app))
+    // add a link
+    let bw = 140
+    if u.field(self.urlf, x, 54, cw - bw - 10, 38, tr("วางลิงก์ไฟล์ (เว้นวรรคได้หลายลิงก์)", "Paste a file link (space-separate several)"), {glyph: "net"}) == "enter" { self.add() }
+    if u.button(x + cw - bw, 54, bw, 38, tr("ดาวน์โหลด", "Download"), "primary") { self.add() }
+    if self.msg { g.text(x + 4, 102, self.msg, 12, c.red, 500) }
+    let top = 108
+    if self.items.len() == 0 { g.rect(x, top, cw, h - top - 16, 12, c.card)
+      let my = top + (h - top - 16) / 2
+      icons.glyph(g, "download", x + cw / 2 - 20, my - 54, 40, c.text3)
+      u.text(x + cw / 2, my, tr("วางลิงก์แล้วกดดาวน์โหลด", "Paste a link and press Download"), 13.5, c.text2, 500, 1)
+      u.text(x + cw / 2, my + 24, tr("ไฟล์จะถูกกักไว้ตรวจก่อน ยังไม่เข้าเครื่องจนกว่าจะกด “เก็บ”", "Files are held and checked first; they reach your computer only when you press Keep"), 12, c.text3, 400, 1)
+      u.text(x + cw / 2, my + 44, tr("ที่พักไฟล์: {QDIR}", "Holding folder: {QDIR}"), 11, c.text3, 400, 1)
+      return null }
+    let ch = self.items.len() * 80 + 6
+    u.scroll(self.scroll, x, top, cw + 14, h - top - 34, ch)
+    for i, it in self.items { self.row(u, it, x, top + i * 80 - self.scroll.y, cw) }
+    u.end_scroll(self.scroll)
+    g.fill(0, h - 28, w, 28, c.bar)
+    g.text(x, h - 14, tr("กักไว้ตรวจก่อน · ยังไม่เข้าเครื่องจนกดเก็บ · ระบบไม่เปิดรันไฟล์ให้", "Held for a look · not on your computer until you keep it · files are never run"), 11, c.text3, 400) }
+}
+fn start(win, arg) => Downloads(win, arg)

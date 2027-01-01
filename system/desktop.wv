@@ -246,7 +246,7 @@ fn register(path, user) {
     registry[a.id] = a })
   return q.ok ? null : q.error
 }
-let builtin = ["files", "browser", "surf", "notes", "code", "studio", "terminal", "calendar", "photos", "paint", "calc", "clock", "game", "wifi", "nettest", "monitor", "settings"]
+let builtin = ["files", "browser", "surf", "notes", "code", "studio", "terminal", "calendar", "photos", "paint", "calc", "clock", "game", "wifi", "nettest", "downloads", "monitor", "settings"]
 fn load_apps() {
   for n in builtin { register("{sys_dir}/apps/{n}.wv", false) }
   scan_user_apps()
